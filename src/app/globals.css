@@ -1,0 +1,227 @@
+@import "tailwindcss";
+
+/* The public Wabi-Sabi palette, tuned for the dashboard brief. */
+@theme {
+  --color-washi: #f4efe6;
+  --color-rail: #ede6d9;
+  --color-surface: #faf7f2;
+  --color-line: #e2d9c8;
+  --color-line-strong: #cfc3ad;
+  --color-ink: #1c1b1a;
+  --color-muted: #57534e;
+  --color-vermilion: #b82925;
+  --color-vermilion-dark: #991f1c;
+  --color-gold: #c8a24a;
+  --color-gold-ink: #75591a;
+  --color-gold-wash: #f6ecd4;
+  --color-emerald: #15803d;
+  --color-emerald-dark: #116932;
+  --color-emerald-wash: #e6f2e9;
+  --color-amber-ink: #8a5300;
+  --color-amber-wash: #faefd8;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@theme inline {
+  --font-sans: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-lora), Georgia, serif;
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+
+  body {
+    background: var(--color-washi) url(/images/grain.png);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: var(--color-vermilion);
+    color: #fff;
+  }
+
+  input,
+  textarea {
+    caret-color: var(--color-vermilion);
+  }
+
+  a,
+  button,
+  input,
+  select,
+  label {
+    touch-action: manipulation;
+  }
+
+  button:not(:disabled),
+  [role="switch"] {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  dialog::backdrop {
+    background: rgb(28 27 26 / 0.45);
+  }
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+
+  /* Lora's tnum feature swaps in a figure-width space, which gapes in headings. */
+  .font-serif {
+    font-variant-numeric: normal;
+  }
+
+  /* The blue system clear button belongs to no palette; search fields draw their own. */
+  input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+  }
+
+  /* Native number spinners fight the tabular figures and the ₹ prefix. */
+  input[type="number"] {
+    -moz-appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+  }
+}
+
+@layer components {
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    padding: 0 1rem;
+    border-radius: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition:
+      background-color 0.15s,
+      border-color 0.15s,
+      color 0.15s;
+  }
+  .btn:disabled {
+    opacity: 0.5;
+  }
+  .btn-primary {
+    background: var(--color-vermilion);
+    color: #fff;
+  }
+  .btn-primary:not(:disabled):hover {
+    background: var(--color-vermilion-dark);
+  }
+  .btn-quiet {
+    border: 1px solid var(--color-line-strong);
+    background: var(--color-surface);
+    color: var(--color-ink);
+  }
+  .btn-quiet:not(:disabled):hover {
+    border-color: var(--color-ink);
+  }
+  .btn-go {
+    background: var(--color-emerald);
+    color: #fff;
+  }
+  .btn-go:not(:disabled):hover {
+    background: var(--color-emerald-dark);
+  }
+
+  .field {
+    width: 100%;
+    min-height: 2.75rem;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 0.5rem;
+    background: #fff;
+    padding: 0.5rem 0.75rem;
+    color: var(--color-ink);
+    transition: border-color 0.15s;
+  }
+  .field::placeholder {
+    color: #7a736b;
+  }
+  .field:hover {
+    border-color: #b3a68e;
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--color-ink);
+    box-shadow: 0 0 0 1px var(--color-ink);
+  }
+
+  .sheet {
+    background: var(--color-surface);
+    box-shadow: 0 24px 60px -24px rgb(28 27 26 / 0.5);
+  }
+}
+
+/* Slide-overs: the receipt drawer from the right, the phone menu from the left. */
+dialog.drawer-right[open] {
+  animation: from-right 0.24s var(--ease-out-expo);
+}
+dialog.drawer-left[open] {
+  animation: from-left 0.24s var(--ease-out-expo);
+}
+@keyframes from-right {
+  from {
+    translate: 100% 0;
+  }
+}
+@keyframes from-left {
+  from {
+    translate: -100% 0;
+  }
+}
+
+/* Door check-in: the ADMITTED stamp presses in, like the hanko on the public booking slip. */
+.stamp {
+  animation: stamp 0.5s var(--ease-out-expo) both;
+}
+@keyframes stamp {
+  from {
+    opacity: 0;
+    transform: rotate(-5deg) scale(1.5);
+  }
+  to {
+    opacity: 1;
+    transform: rotate(-5deg) scale(1);
+  }
+}
+
+.toast-in {
+  animation: toast-in 0.2s var(--ease-out-expo);
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
