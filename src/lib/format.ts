@@ -46,6 +46,11 @@ const longFmt = new Intl.DateTimeFormat("en-IN", { ...IST, dateStyle: "medium", 
 export const shortDate = (iso?: string) => (iso ? shortFmt.format(new Date(iso)) : "—");
 /** "16 Dec 2026, 3:04 pm" (IST) */
 export const longDate = (iso?: string) => (iso ? longFmt.format(new Date(iso)) : "—");
+const clockFmt = new Intl.DateTimeFormat("en-US", { ...IST, hour: "numeric", minute: "2-digit" });
+const dayFmt = new Intl.DateTimeFormat("en-CA", IST); // 2026-12-24
+/** "9:42 AM" when it was today (IST), else shortDate's "16 Dec, 3:04 pm". For check-in times at the door. */
+export const clockTime = (iso: string, now = new Date()) =>
+  dayFmt.format(new Date(iso)) === dayFmt.format(now) ? clockFmt.format(new Date(iso)) : shortDate(iso);
 
 const CSV_COLUMNS: [string, (b: BookingRecord) => string | number][] = [
   ["Booking Code", (b) => b.bookingCode],

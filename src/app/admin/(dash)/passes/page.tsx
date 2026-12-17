@@ -3,12 +3,15 @@
 import { Ban, ChevronDown, ChevronUp, Plus, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { confirm } from "@/components/ConfirmModal";
-import { Meter, Skeleton, TierBadge } from "@/components/ui";
-import { adminApi } from "@/lib/adminApi";
+import { LivePill, Meter, Skeleton, TierBadge } from "@/components/ui";
+import { adminApi, LIVE_URL } from "@/lib/adminApi";
+import { useLiveUpdates } from "@/hooks/useLiveUpdates";
 import { PERK_ICON_GROUPS, PERK_ICON_STROKE, perkIcon } from "@/lib/perkIcons";
 import type { PassTierConfig, Perk } from "@/lib/types";
 
 const MAX_PERKS = 20;
+
+const LIVE_EVENTS = ["passes:updated", "bookings:updated"];
 
 export default function PassesPage() {
   const [passes, setPasses] = useState<PassTierConfig[] | null>(null);
@@ -19,13 +22,18 @@ export default function PassesPage() {
     adminApi.passes().then((r) => setPasses(r.passes), (e: Error) => setError(e.message));
   }, []);
   useEffect(load, [load]);
+  // Seats taken move with every booking; another organizer may save a tier.
+  const live = useLiveUpdates(LIVE_URL, LIVE_EVENTS, load);
 
   return (
     <div className="space-y-6">
       <header>
-        <h1 className="font-serif text-2xl font-semibold sm:text-3xl">Pass Tiers & Pricing</h1>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="font-serif text-2xl font-semibold sm:text-3xl">Pass Tiers & Pricing</h1>
+          <LivePill status={live} />
+        </div>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          Saves straight to the booking database: the public booking page shows it on its next load, with no redeploy. Existing
+          Saves straight to the booking database: open public booking pages update within a second, with no reload or redeploy. Existing
           bookings keep the price they paid.
         </p>
       </header>
@@ -79,7 +87,14 @@ const toForm = (p: PassTierConfig) => ({
 function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit<PassTierConfig, "seatsTaken">) => void }) {
   const [form, setForm] = useState(() => toForm(pass));
   const [saving, setSaving] = useState(false);
-  useEffect(() => setForm(toForm(pass)), [pass]);
+  // Live reloads hand over a new object every time. Take the server's values only when they changed and
+  // this form has no unsaved edits; seats-taken updates and other tiers' saves never touch what's typed.
+  const server = JSON.stringify(toForm(pass));
+  const shown = useRef(server);
+  useEffect(() => {
+    setForm((f) => (JSON.stringify(f) === shown.current ? JSON.parse(server) : f));
+    shown.current = server;
+  }, [server]);
 
   const cap = Number(form.seatCap);
   // Same rule as the API: a changed cap can't drop below seats already sold, reserved or mid-checkout.

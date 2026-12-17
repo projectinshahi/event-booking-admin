@@ -2,6 +2,7 @@
 
 import { Check, Copy, MessageCircle, Phone, RotateCcw, UserCheck } from "lucide-react";
 import { useState } from "react";
+import type { LiveStatus } from "@/hooks/useLiveUpdates";
 import { STATUS_LABEL, TIER_LABEL, telLink, whatsappLink } from "@/lib/format";
 import type { PassTierId, PaymentStatus } from "@/lib/types";
 import { confirm } from "./ConfirmModal";
@@ -33,6 +34,22 @@ export function StatusBadge({ status }: { status: PaymentStatus }) {
   return (
     <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ${STATUS_STYLE[status]}`}>
       {STATUS_LABEL[status] ?? status}
+    </span>
+  );
+}
+
+/** The live-updates stream: "Live" while open, "Reconnecting…" while retried, nothing until the first answer. */
+export function LivePill({ status }: { status: LiveStatus }) {
+  if (status === "connecting") return null;
+  const live = status === "live";
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium ${
+        live ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-700"
+      }`}
+    >
+      <span aria-hidden="true" className={`size-1.5 rounded-full ${live ? "bg-emerald-500 motion-safe:animate-pulse" : "bg-amber-400/80"}`} />
+      {live ? "Live" : "Reconnecting…"}
     </span>
   );
 }

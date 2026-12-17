@@ -23,8 +23,11 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
       },
       body,
       cache: "no-store",
+      signal: req.signal, // a closed tab ends the backend request too (matters for the live event stream)
     });
-    const headers = new Headers({ "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" });
+    const type = res.headers.get("content-type") ?? "application/json";
+    // no-transform: Next's gzip would otherwise sit on live events until it had enough bytes to compress.
+    const headers = new Headers({ "content-type": type, "cache-control": type.startsWith("text/event-stream") ? "no-cache, no-transform" : "no-store" });
     for (const c of res.headers.getSetCookie()) headers.append("set-cookie", c); // login sets, logout clears
     return new Response(res.body, { status: res.status, headers });
   } catch {

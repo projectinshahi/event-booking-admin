@@ -1,7 +1,7 @@
 // Run: npm run check
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { inr, methodLabel, normalizeSearch, phoneDisplay, telLink, toCsv, whatsappLink } from "./format.ts";
+import { clockTime, inr, methodLabel, normalizeSearch, phoneDisplay, telLink, toCsv, whatsappLink } from "./format.ts";
 import type { BookingRecord } from "./types.ts";
 
 assert.equal(inr(2998), "₹2,998");
@@ -10,6 +10,10 @@ assert.equal(inr(149900), "₹1,49,900");
 assert.equal(phoneDisplay("+919876543210"), "+91 98765 43210");
 assert.equal(whatsappLink("+919876543210"), "https://wa.me/919876543210");
 assert.equal(telLink("+919876543210"), "tel:+919876543210");
+
+// 04:12 UTC is 9:42 AM in India; the day is India's, not the server's.
+assert.equal(clockTime("2026-12-24T04:12:00Z", new Date("2026-12-24T17:00:00Z")), "9:42 AM");
+assert.equal(clockTime("2026-12-24T04:12:00Z", new Date("2026-12-24T19:00:00Z")), "24 Dec, 9:42 am"); // 00:30 IST on the 25th
 
 assert.equal(normalizeSearch(" 98765 43210 "), "9876543210");
 assert.equal(normalizeSearch("+91-3210"), "913210");
@@ -53,10 +57,12 @@ assert.ok(line.includes("16 Dec 2026, 3:04"), "paidAt rendered in IST");
 assert.ok(line.endsWith('"Yes","24 Dec 2026, 9:30 am","door@sirus.in"'), line);
 assert.equal(toCsv([]).split("\r\n").length, 1, "header only when empty");
 
-// lib/perkIcons.ts is shared with the other Next.js app by copy: both must stay byte-identical.
-const twin = new URL("../../../event-booking-frontend/src/lib/perkIcons.ts", import.meta.url);
-if (existsSync(twin)) {
-  assert.equal(readFileSync(new URL("./perkIcons.ts", import.meta.url), "utf8"), readFileSync(twin, "utf8"), "perkIcons.ts differs from event-booking-frontend's copy: copy one over the other");
+// Shared with the other Next.js app by copy: each pair must stay byte-identical.
+for (const file of ["lib/perkIcons.ts", "hooks/useLiveUpdates.ts"]) {
+  const twin = new URL(`../../../event-booking-frontend/src/${file}`, import.meta.url);
+  if (existsSync(twin)) {
+    assert.equal(readFileSync(new URL(`../${file}`, import.meta.url), "utf8"), readFileSync(twin, "utf8"), `${file} differs from event-booking-frontend's copy: copy one over the other`);
+  }
 }
 
 console.log("format checks passed");

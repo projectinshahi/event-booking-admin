@@ -1,18 +1,20 @@
 "use client";
 
-import { Ban, Banknote, Camera, CameraOff, CircleCheck, ImageUp, LoaderCircle, QrCode, RotateCcw, ScanLine, Search, TriangleAlert, X } from "lucide-react";
+import { Camera, CameraOff, ChevronRight, ImageUp, LoaderCircle, QrCode, RotateCcw, ScanLine, Search, X } from "lucide-react";
 import type { CameraDevice, Html5Qrcode } from "html5-qrcode";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { confirm } from "@/components/ConfirmModal";
+import { ScanResultModal, type Scan } from "@/components/ScanResultModal";
 import { toast } from "@/components/Toaster";
-import { Meter, Skeleton, StatusBadge, TierBadge } from "@/components/ui";
-import { ApiError, adminApi, bookingActions } from "@/lib/adminApi";
-import { inr, longDate, methodLabel, normalizeSearch, phoneDisplay } from "@/lib/format";
-import type { AdminSummaryStats, BookingRecord, ManualPaymentMethod } from "@/lib/types";
+import { LivePill, Meter, Skeleton, StatusBadge, TierBadge } from "@/components/ui";
+import { ApiError, LIVE_URL, adminApi } from "@/lib/adminApi";
+import { useLiveUpdates } from "@/hooks/useLiveUpdates";
+import { normalizeSearch } from "@/lib/format";
+import type { AdminSummaryStats, BookingRecord } from "@/lib/types";
 import { useDebounced } from "@/lib/useDebounced";
 
 const MIN_CHARS = 3;
 const MAX_RESULTS = 8;
+const LIVE_EVENTS = ["checkin:updated", "bookings:updated"];
 
 /** The attendee's QR holds JSON {"bookingCode","qrToken"}; only the token is trusted. */
 function qrTokenFrom(text: string): string | null {
@@ -24,8 +26,6 @@ function qrTokenFrom(text: string): string | null {
   }
 }
 
-type Scan = { status: "loading" } | { status: "invalid"; message: string } | { status: "found"; booking: BookingRecord };
-
 export default function CheckInPage() {
   const [text, setText] = useState("");
   const query = useDebounced(text.trim(), 300);
@@ -35,6 +35,7 @@ export default function CheckInPage() {
   const [scan, setScan] = useState<Scan | null>(null);
   const [summary, setSummary] = useState<AdminSummaryStats | null>(null);
   const scanner = useRef<ScannerHandle>(null);
+  const lookup = useRef(0); // the latest verify; a closed or replaced one must not reopen the modal
 
   const loadSummary = useCallback(() => {
     adminApi.summary().then(setSummary, () => {});
@@ -44,6 +45,8 @@ export default function CheckInPage() {
     const id = setInterval(loadSummary, 30_000);
     return () => clearInterval(id);
   }, [loadSummary]);
+  // Every door phone and laptop shows the same "X / Y guests in", within a second of any check-in.
+  const live = useLiveUpdates(LIVE_URL, LIVE_EVENTS, loadSummary);
 
   useEffect(() => {
     if (normalizeSearch(query).length < MIN_CHARS) {
@@ -68,26 +71,39 @@ export default function CheckInPage() {
     return () => ctrl.abort();
   }, [query]);
 
-  const onScan = useCallback(async (raw: string) => {
-    navigator.vibrate?.(60);
-    setText("");
-    const token = qrTokenFrom(raw);
-    if (!token) return setScan({ status: "invalid", message: "This QR code isn't a Wabi-Sabi pass." });
-    toast("QR scanned — verifying pass…");
+  /** Opens the modal at once with a spinner, then the server's verdict. The camera holds still meanwhile. */
+  const verify = useCallback(async (q: { token: string } | { bookingCode: string }) => {
+    const id = ++lookup.current;
+    scanner.current?.pause();
     setScan({ status: "loading" });
+    let next: Scan;
     try {
-      setScan({ status: "found", booking: (await adminApi.verifyPass({ token })).booking });
+      next = { status: "found", booking: (await adminApi.verifyPass(q)).booking };
     } catch (e) {
-      setScan({ status: "invalid", message: e instanceof ApiError && e.status === 404 ? "No pass matches this QR code. It may be fake or from another event." : (e as Error).message });
+      const fake = "token" in q && e instanceof ApiError && e.status === 404;
+      next = { status: "invalid", message: fake ? "No pass matches this QR code. It may be fake or from another event." : (e as Error).message };
     }
+    if (id === lookup.current) setScan(next);
   }, []);
 
-  const nextScan = () => {
+  const onScan = useCallback(
+    (raw: string) => {
+      navigator.vibrate?.(100);
+      setText("");
+      const token = qrTokenFrom(raw);
+      if (token) return void verify({ token });
+      lookup.current++;
+      setScan({ status: "invalid", message: "This QR code isn't a Wabi-Sabi pass." });
+    },
+    [verify],
+  );
+
+  function closeScan() {
+    lookup.current++;
     setScan(null);
     scanner.current?.resume();
-  };
+  }
 
-  const actions = bookingActions(setResults, loadSummary);
   const putResult = (b: BookingRecord) => setResults((all) => all?.map((x) => (x.bookingCode === b.bookingCode ? b : x)) ?? all);
   const tooShort = text.trim() !== "" && normalizeSearch(text).length < MIN_CHARS;
 
@@ -99,11 +115,14 @@ export default function CheckInPage() {
           <p className="mt-1 text-sm text-muted">Thursday, Dec 24 · Sirus Art Cafe entrance</p>
         </div>
         {summary && (
-          <div className="w-full sm:w-52 sm:text-right" aria-live="polite">
-            <p className="text-sm">
-              <span className="text-2xl font-bold">{summary.checkedInSeats}</span>
-              <span className="text-muted"> / {summary.paidSeats} guests in</span>
-            </p>
+          <div className="w-full sm:w-64">
+            <div className="flex items-center gap-3 sm:justify-end">
+              <p className="text-sm" aria-live="polite">
+                <span className="text-2xl font-bold">{summary.checkedInSeats}</span>
+                <span className="text-muted"> / {summary.paidSeats} guests in</span>
+              </p>
+              <LivePill status={live} />
+            </div>
             <div className="mt-1.5">
               <Meter value={summary.checkedInSeats} max={summary.paidSeats} tone="bg-emerald" label="Guests checked in of seats sold" />
             </div>
@@ -128,10 +147,7 @@ export default function CheckInPage() {
             enterKeyHint="search"
             maxLength={50}
             value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setScan(null);
-            }}
+            onChange={(e) => setText(e.target.value)}
             placeholder="WS-DEC24-… or 3210"
             className="h-14 w-full rounded-xl border-2 border-ink bg-white pl-12 pr-14 text-lg font-medium placeholder:font-normal placeholder:text-[#7a736b] focus:outline-none focus:ring-4 focus:ring-ink/15"
           />
@@ -148,40 +164,16 @@ export default function CheckInPage() {
         </div>
       </div>
 
-      <div aria-live="polite" className="space-y-4">
-        {scan ? (
-          scan.status === "loading" ? (
-            <CardSkeleton />
-          ) : scan.status === "invalid" ? (
-            <div role="alert" className="rounded-xl border-2 border-vermilion bg-vermilion/10 p-5">
-              <p className="flex items-center gap-2 text-xl font-bold text-vermilion-dark">
-                <Ban className="size-6 shrink-0" aria-hidden /> NOT VALID
-              </p>
-              <p className="mt-1 text-vermilion-dark">{scan.message}</p>
-              <button type="button" onClick={nextScan} className="btn btn-quiet mt-4 min-h-11 w-full">
-                Scan another pass
-              </button>
-            </div>
-          ) : (
-            <PassCard
-              key={scan.booking.bookingCode}
-              b={scan.booking}
-              onUpdate={(b) => setScan({ status: "found", booking: b })}
-              onAdmitted={loadSummary}
-              onMarkPaid={async (m) => {
-                const { booking } = await adminApi.markPaid(scan.booking.bookingCode, m);
-                setScan({ status: "found", booking });
-                loadSummary();
-              }}
-              onNext={nextScan}
-            />
-          )
-        ) : error ? (
+      <div aria-live="polite">
+        {error ? (
           <p role="alert" className="rounded-xl border border-vermilion/30 bg-vermilion/5 p-4 text-vermilion-dark">
             Search failed. {error}
           </p>
         ) : searching && !results ? (
-          <CardSkeleton />
+          <div className="space-y-2" aria-busy="true">
+            <Skeleton className="h-[72px] w-full rounded-xl" />
+            <Skeleton className="h-[72px] w-full rounded-xl" />
+          </div>
         ) : results === null ? (
           tooShort && <p className="px-1 text-sm text-muted">Keep typing: at least {MIN_CHARS} characters.</p>
         ) : results.length === 0 ? (
@@ -190,27 +182,64 @@ export default function CheckInPage() {
             <span className="mt-1 block text-sm text-muted">Check the spelling, or try the phone digits or name instead.</span>
           </p>
         ) : (
-          results.map((b) => (
-            <PassCard
-              key={b.bookingCode}
-              b={b}
-              onUpdate={putResult}
-              onAdmitted={loadSummary}
-              onMarkPaid={(m) => actions.markPaid(b, m)}
-            />
-          ))
+          <ul className="space-y-2">
+            {results.map((b) => (
+              <li key={b.bookingCode}>
+                <button
+                  type="button"
+                  onClick={() => verify({ bookingCode: b.bookingCode })}
+                  className="flex min-h-[72px] w-full items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-left transition-colors hover:border-ink"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-lg font-bold">{b.fullName}</span>
+                    <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                      <span className="font-mono">{b.bookingCode}</span>
+                      <TierBadge tier={b.passTier} name={b.passName} />
+                      <span className="font-medium">
+                        {b.seats} {b.seats === 1 ? "seat" : "seats"}
+                      </span>
+                    </span>
+                  </span>
+                  {b.checkedIn ? (
+                    <span className="rounded-full bg-ink px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white">Checked in</span>
+                  ) : (
+                    <StatusBadge status={b.paymentStatus} />
+                  )}
+                  <ChevronRight className="size-5 shrink-0 text-muted" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
+
+      <ScanResultModal
+        scan={scan}
+        onClose={closeScan}
+        onChange={(b) => {
+          setScan({ status: "found", booking: b });
+          putResult(b);
+        }}
+        onAdmitted={(b) => {
+          setSummary((s) => s && { ...s, checkedInSeats: s.checkedInSeats + b.seats }); // now; the reload confirms
+          loadSummary();
+        }}
+        onPaid={(b) => {
+          setSummary((s) => s && { ...s, paidSeats: s.paidSeats + b.seats });
+          loadSummary();
+        }}
+      />
     </div>
   );
 }
 
-type ScannerHandle = { resume: () => void };
+type ScannerHandle = { pause: () => void; resume: () => void };
 type CamState = "off" | "starting" | "on" | "paused" | "image";
 
 const SAVED_CAMERA = "door-camera";
 // Html5QrcodeScannerState values; importing the enum would load the library before "Start camera".
 const NOT_STARTED = 1;
+const SCANNING = 2;
 const PAUSED = 3;
 
 function cameraError(e: unknown): string {
@@ -235,6 +264,12 @@ function Scanner({ ref, onScan }: { ref: React.Ref<ScannerHandle>; onScan: (text
   onScanRef.current = onScan;
 
   useImperativeHandle(ref, () => ({
+    /** A searched pass is open: the camera must not read another one behind the modal. */
+    pause() {
+      if (instance.current?.getState() !== SCANNING) return;
+      instance.current.pause(true);
+      setState("paused");
+    },
     resume() {
       if (instance.current?.getState() !== PAUSED) return;
       instance.current.resume();
@@ -355,7 +390,7 @@ function Scanner({ ref, onScan }: { ref: React.Ref<ScannerHandle>; onScan: (text
         <p className="flex items-center gap-2 text-sm text-muted">
           {state === "paused" ? (
             <>
-              <QrCode className="size-4" aria-hidden /> Pass read. Check the card below.
+              <QrCode className="size-4" aria-hidden /> Paused while a pass is open
             </>
           ) : state === "on" ? (
             <>
@@ -414,168 +449,5 @@ function Scanner({ ref, onScan }: { ref: React.Ref<ScannerHandle>; onScan: (text
         </div>
       </div>
     </section>
-  );
-}
-
-function Detail({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-4 py-2">
-      <dt className="shrink-0 text-sm text-muted">{label}</dt>
-      <dd className="min-w-0 break-all text-right font-medium">{children}</dd>
-    </div>
-  );
-}
-
-/** High-contrast verdict for one pass. The server's atomic update is the real lock; this only shows it. */
-function PassCard({ b, onUpdate, onAdmitted, onMarkPaid, onNext }: {
-  b: BookingRecord;
-  onUpdate: (b: BookingRecord) => void;
-  onAdmitted: () => void;
-  onMarkPaid: (m: ManualPaymentMethod) => Promise<unknown>;
-  onNext?: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [admittedNow, setAdmittedNow] = useState(false);
-  const paid = b.paymentStatus === "paid";
-  const unpaid = b.paymentStatus === "pending" || b.paymentStatus === "failed";
-  const used = b.checkedIn && !admittedNow;
-
-  useEffect(() => {
-    if (used) navigator.vibrate?.([90, 60, 90]);
-  }, [used]);
-
-  async function admit() {
-    setBusy(true);
-    try {
-      onUpdate((await adminApi.confirmCheckIn(b.bookingCode)).booking);
-      setAdmittedNow(true);
-      onAdmitted();
-    } catch (e) {
-      const latest = e instanceof ApiError ? (e.data.booking as BookingRecord | undefined) : undefined;
-      if (latest) onUpdate(latest); // someone else got there first: the card turns red
-      else toast((e as Error).message, "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function markPaid(m: ManualPaymentMethod) {
-    const ok = await confirm({
-      tone: "success",
-      icon: Banknote,
-      title: "Mark as paid?",
-      message: `Record ${inr(b.totalAmountInr)} received by ${m === "cash" ? "cash" : "direct UPI"} from ${b.fullName}. This can't be undone here.`,
-      confirmLabel: `Mark ${inr(b.totalAmountInr)} paid`,
-    });
-    if (!ok) return;
-    setBusy(true);
-    await onMarkPaid(m).catch(() => {}); // toast already shown
-    setBusy(false);
-  }
-
-  return (
-    <article
-      aria-label={b.fullName}
-      className={`rounded-xl border-[3px] bg-surface p-5 ${used ? "border-vermilion" : admittedNow ? "border-emerald" : paid ? "border-emerald/50" : "border-line-strong"}`}
-    >
-      {used && (
-        <div role="alert" className="-mx-5 -mt-5 mb-5 bg-vermilion px-5 py-4 text-white">
-          <p className="flex items-center gap-2 text-xl font-bold tracking-wide">
-            <Ban className="size-6 shrink-0" aria-hidden /> ALREADY USED / CHECKED IN
-          </p>
-          <p className="mt-1 text-sm text-white/90">
-            {b.checkedInAt ? longDate(b.checkedInAt) : "Earlier"}
-            {b.checkedInBy ? ` · by ${b.checkedInBy}` : ""}. Do not admit again.
-          </p>
-        </div>
-      )}
-
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-2xl font-bold leading-tight">{b.fullName}</h2>
-          <p className="mt-1 font-mono text-sm">{b.bookingCode}</p>
-        </div>
-        <StatusBadge status={b.paymentStatus} />
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <TierBadge tier={b.passTier} name={b.passName} />
-        <span className="text-lg font-semibold">
-          {b.seats} {b.seats === 1 ? "seat" : "seats"}
-        </span>
-      </div>
-
-      <dl className="mt-3 divide-y divide-line border-y border-line">
-        <Detail label="Email">{b.email ?? "—"}</Detail>
-        <Detail label="Phone">{phoneDisplay(b.phone)}</Detail>
-        <Detail label={paid ? "Total paid" : "Total"}>
-          {inr(b.totalAmountInr)} <span className="font-normal text-muted">· {methodLabel(b)}</span>
-        </Detail>
-        <Detail label="Razorpay ID">
-          <span className="font-mono text-sm">{b.razorpayPaymentId ?? "—"}</span>
-        </Detail>
-      </dl>
-
-      {!b.checkedIn && unpaid && (
-        <div className="mt-4 rounded-lg border border-amber-ink/25 bg-amber-wash p-3">
-          <p className="flex items-center gap-2 font-medium text-amber-ink">
-            <TriangleAlert className="size-5 shrink-0" aria-hidden />
-            Not paid yet · collect {inr(b.totalAmountInr)} before entry
-          </p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button type="button" disabled={busy} onClick={() => markPaid("cash")} className="btn btn-quiet min-h-11">
-              Paid in cash
-            </button>
-            <button type="button" disabled={busy} onClick={() => markPaid("upi_direct")} className="btn btn-quiet min-h-11">
-              Paid by UPI
-            </button>
-          </div>
-        </div>
-      )}
-      {!b.checkedIn && b.paymentStatus === "refunded" && (
-        <p className="mt-4 flex items-center gap-2 rounded-lg bg-vermilion/10 p-3 font-medium text-vermilion-dark">
-          <TriangleAlert className="size-5 shrink-0" aria-hidden /> Refunded booking. Do not admit.
-        </p>
-      )}
-
-      {admittedNow ? (
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <span className="stamp inline-flex items-center gap-2 rounded-md border-[3px] border-emerald px-4 py-1.5 text-xl font-bold tracking-[0.18em] text-emerald">
-            <CircleCheck className="size-6" aria-hidden /> ADMITTED
-          </span>
-          {onNext && (
-            <button type="button" onClick={onNext} className="btn btn-quiet min-h-11">
-              <ScanLine className="size-4" aria-hidden /> Scan next guest
-            </button>
-          )}
-        </div>
-      ) : (
-        <>
-          <button
-            type="button"
-            onClick={admit}
-            disabled={busy || b.checkedIn || !paid}
-            className="btn btn-go mt-5 min-h-16 w-full text-lg font-bold tracking-wide disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {b.checkedIn ? "CHECK-IN LOCKED" : busy ? "CHECKING IN…" : `ALLOW ENTRY & CHECK IN · ${b.seats} ${b.seats === 1 ? "GUEST" : "GUESTS"}`}
-          </button>
-          {used && onNext && (
-            <button type="button" onClick={onNext} className="btn btn-quiet mt-3 min-h-11 w-full">
-              <ScanLine className="size-4" aria-hidden /> Scan next guest
-            </button>
-          )}
-        </>
-      )}
-    </article>
-  );
-}
-
-function CardSkeleton() {
-  return (
-    <div className="rounded-xl border border-line bg-surface p-5" aria-busy="true">
-      <Skeleton className="h-7 w-48" />
-      <Skeleton className="mt-3 h-4 w-64" />
-      <Skeleton className="mt-6 h-16 w-full" />
-    </div>
   );
 }

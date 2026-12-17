@@ -13,6 +13,9 @@ import type {
   PassTierUpdate,
 } from "./types";
 
+/** Server-Sent Events from the backend, through the proxy: "bookings:updated", "passes:updated", "checkin:updated". */
+export const LIVE_URL = "/api/admin/events/stream";
+
 export class ApiError extends Error {
   /** The parsed error body, e.g. a CheckInConflict for a 409 from /checkin/confirm. */
   constructor(message: string, readonly status: number, readonly data: Record<string, unknown> = {}) {

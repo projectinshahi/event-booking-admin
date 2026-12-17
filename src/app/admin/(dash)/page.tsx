@@ -3,14 +3,16 @@
 import { Download, ReceiptText, RotateCw, Search, SearchX, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { BookingDrawer } from "@/components/BookingDrawer";
-import { CheckInToggle, ContactLinks, CopyButton, Meter, Skeleton, StatusBadge, TierBadge } from "@/components/ui";
-import { adminApi, bookingActions } from "@/lib/adminApi";
+import { CheckInToggle, ContactLinks, CopyButton, LivePill, Meter, Skeleton, StatusBadge, TierBadge } from "@/components/ui";
+import { adminApi, bookingActions, LIVE_URL } from "@/lib/adminApi";
+import { useLiveUpdates } from "@/hooks/useLiveUpdates";
 import { STATUS_LABEL, TIER_LABEL, inr, methodLabel, phoneDisplay, shortDate, toCsv } from "@/lib/format";
 import { PASS_TIERS, type AdminSummaryStats, type BookingRecord, type PassTierId, type PaymentStatus } from "@/lib/types";
 import { useDebounced } from "@/lib/useDebounced";
 
 const REFRESH_MS = 30_000;
 const STATUS_FILTERS: PaymentStatus[] = ["paid", "pending", "failed"];
+const LIVE_EVENTS = ["bookings:updated", "passes:updated", "checkin:updated"];
 
 export default function OverviewPage() {
   const [summary, setSummary] = useState<AdminSummaryStats | null>(null);
@@ -24,7 +26,10 @@ export default function OverviewPage() {
   const [reload, setReload] = useState(0);
   const [openCode, setOpenCode] = useState<string | null>(null);
 
-  // Live: refetch on filter change and every 30s while the page is open.
+  // Any booking, tier or door change on any device reloads the cards and table in place (no skeleton).
+  const live = useLiveUpdates(LIVE_URL, LIVE_EVENTS, () => setReload((n) => n + 1));
+
+  // Refetch on filter change and every 30s as a fallback while the page is open.
   useEffect(() => {
     const ctrl = new AbortController();
     const load = () =>
@@ -66,7 +71,10 @@ export default function OverviewPage() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div>
-          <h1 className="font-serif text-2xl font-semibold sm:text-3xl">Overview & Bookings</h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="font-serif text-2xl font-semibold sm:text-3xl">Overview & Bookings</h1>
+            <LivePill status={live} />
+          </div>
           <p className="mt-1 text-sm text-muted">Wabi-Sabi workshop · Thursday, Dec 24 · Sirus Art Cafe · M Noushad</p>
         </div>
         <button
