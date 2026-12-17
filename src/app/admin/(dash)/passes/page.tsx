@@ -1,9 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Ban, ChevronDown, ChevronUp, Plus, Search, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { confirm } from "@/components/ConfirmModal";
 import { Meter, Skeleton, TierBadge } from "@/components/ui";
 import { adminApi } from "@/lib/adminApi";
-import type { PassTierConfig } from "@/lib/types";
+import { PERK_ICON_GROUPS, PERK_ICON_STROKE, perkIcon } from "@/lib/perkIcons";
+import type { PassTierConfig, Perk } from "@/lib/types";
 
 const MAX_PERKS = 20;
 
@@ -22,8 +25,8 @@ export default function PassesPage() {
       <header>
         <h1 className="font-serif text-2xl font-semibold sm:text-3xl">Pass Tiers & Pricing</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          Saves straight to the booking database, so the next order uses it with no redeploy. Existing bookings keep the price
-          they paid.
+          Saves straight to the booking database: the public booking page shows it on its next load, with no redeploy. Existing
+          bookings keep the price they paid.
         </p>
       </header>
 
@@ -65,9 +68,11 @@ export default function PassesPage() {
 }
 
 const toForm = (p: PassTierConfig) => ({
+  name: p.name,
+  tagline: p.tagline,
   priceInr: String(p.priceInr),
   seatCap: String(p.seatCap),
-  perks: p.perks.join("\n"),
+  perks: p.perks.map((x) => ({ icon: x.icon ?? "", text: x.text })),
   active: p.active,
 });
 
@@ -76,10 +81,10 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
   const [saving, setSaving] = useState(false);
   useEffect(() => setForm(toForm(pass)), [pass]);
 
-  const perks = form.perks.split("\n").map((s) => s.trim()).filter(Boolean);
   const cap = Number(form.seatCap);
+  // Same rule as the API: a changed cap can't drop below seats already sold, reserved or mid-checkout.
+  const capTooLow = form.seatCap !== "" && cap < pass.seatsTaken && cap !== pass.seatCap;
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(pass));
-  const tooManyPerks = perks.length > MAX_PERKS;
   const id = (f: string) => `${pass.tierId}-${f}`;
 
   async function save(e: React.FormEvent) {
@@ -87,9 +92,11 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
     setSaving(true);
     try {
       const { pass: saved } = await adminApi.updatePass(pass.tierId, {
+        name: form.name.trim(),
+        tagline: form.tagline.trim(),
         priceInr: Number(form.priceInr),
         seatCap: cap,
-        perks,
+        perks: form.perks.map((p) => ({ icon: p.icon, text: p.text.trim() })).filter((p) => p.text),
         active: form.active,
       });
       onSaved(saved);
@@ -103,12 +110,12 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
   return (
     <form
       onSubmit={save}
-      aria-labelledby={id("name")}
+      aria-label={pass.name}
       className={`rounded-xl border bg-surface ${pass.tierId === "standard" ? "border-gold/70" : "border-line"}`}
     >
       <div className="p-5">
         <div className="flex items-center justify-between gap-3">
-          <TierBadge tier={pass.tierId} />
+          <TierBadge tier={pass.tierId} name={pass.name} />
           <button
             type="button"
             role="switch"
@@ -124,15 +131,11 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
                 }`}
               />
             </span>
-            <span className="w-16 text-left font-medium">{form.active ? "Active" : "Sold out"}</span>
+            <span className="w-16 text-left font-medium">{form.active ? "Active" : "Paused"}</span>
           </button>
         </div>
-
-        <h2 id={id("name")} className="mt-3 font-serif text-xl font-semibold">
-          {pass.name}
-        </h2>
-        <p id={id("state")} className={`mt-0.5 text-xs ${form.active ? "text-muted" : "text-amber-ink"}`}>
-          {form.active ? "On sale on the public booking page" : "Hidden from public booking; new orders for it are refused"}
+        <p id={id("state")} className={`mt-1 text-xs ${form.active ? "text-muted" : "text-amber-ink"}`}>
+          {form.active ? "On sale on the public booking page" : "Shown as sold out on the public page; new orders are refused"}
         </p>
 
         <div className="mt-4">
@@ -142,7 +145,38 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
           </p>
         </div>
 
-        <div className="mt-5 grid grid-cols-2 gap-3">
+        <div className="mt-5">
+          <label htmlFor={id("name")} className="text-sm font-medium">
+            Name
+          </label>
+          <input
+            id={id("name")}
+            required
+            maxLength={60}
+            value={form.name}
+            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+            className="field mt-1.5 font-serif text-lg font-semibold"
+          />
+        </div>
+        <div className="mt-3">
+          <label htmlFor={id("tagline")} className="text-sm font-medium">
+            Tagline
+          </label>
+          <input
+            id={id("tagline")}
+            maxLength={80}
+            value={form.tagline}
+            onChange={(e) => setForm((f) => ({ ...f, tagline: e.target.value }))}
+            aria-describedby={id("tagline-help")}
+            placeholder="e.g. VIP Experience"
+            className="field mt-1.5"
+          />
+          <p id={id("tagline-help")} className="mt-1 text-xs text-muted">
+            Under the name on the phone card
+          </p>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-3">
           <div>
             <label htmlFor={id("price")} className="text-sm font-medium">
               Price
@@ -170,51 +204,249 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
               id={id("cap")}
               type="number"
               inputMode="numeric"
-              min={0}
+              min={Math.min(pass.seatsTaken, pass.seatCap)}
               step={1}
               required
               value={form.seatCap}
               onChange={(e) => setForm((f) => ({ ...f, seatCap: e.target.value }))}
+              aria-invalid={capTooLow}
               aria-describedby={id("cap-warn")}
               className="field mt-1.5"
             />
           </div>
         </div>
-        {form.seatCap !== "" && cap < pass.seatsTaken && (
-          <p id={id("cap-warn")} className="mt-2 text-xs text-vermilion-dark">
-            Below the {pass.seatsTaken} seats already taken. Nobody loses a seat, but no new orders will fit.
+        {capTooLow && (
+          <p id={id("cap-warn")} role="alert" className="mt-2 text-xs text-vermilion-dark">
+            Can&apos;t go below the {pass.seatsTaken} seats already booked.
           </p>
         )}
 
-        <div className="mt-4">
-          <label htmlFor={id("perks")} className="text-sm font-medium">
-            Perks
-          </label>
-          <textarea
-            id={id("perks")}
-            rows={5}
-            value={form.perks}
-            onChange={(e) => setForm((f) => ({ ...f, perks: e.target.value }))}
-            aria-describedby={id("perks-help")}
-            aria-invalid={tooManyPerks}
-            className="field mt-1.5 resize-y leading-relaxed"
-          />
-          <p id={id("perks-help")} className={`mt-1 text-xs ${tooManyPerks ? "text-vermilion-dark" : "text-muted"}`}>
-            One perk per line · {perks.length} of {MAX_PERKS}
-          </p>
-        </div>
+        <PerksEditor id={id} perks={form.perks} onChange={(perks) => setForm((f) => ({ ...f, perks }))} />
       </div>
 
       <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">
         {dirty && (
-          <button type="button" onClick={() => setForm(toForm(pass))} className="btn px-3 text-muted hover:text-ink">
+          <button
+            type="button"
+            onClick={async () => {
+              const ok = await confirm({ tone: "danger", title: "Discard changes?", message: `Your unsaved edits to ${pass.name} will be lost.`, confirmLabel: "Discard" });
+              if (ok) setForm(toForm(pass));
+            }}
+            className="btn px-3 text-muted hover:text-ink"
+          >
             Discard
           </button>
         )}
-        <button type="submit" disabled={!dirty || saving || tooManyPerks} className={`btn ${dirty ? "btn-primary" : "btn-quiet"}`}>
+        <button type="submit" disabled={!dirty || saving || capTooLow} className={`btn ${dirty ? "btn-primary" : "btn-quiet"}`}>
           {saving ? "Saving…" : "Save changes"}
         </button>
       </div>
     </form>
+  );
+}
+
+/**
+ * One row per perk: icon button, text, remove. Every icon button opens one shared picker: search, "None",
+ * the icon grid by category, and reorder. popover="auto" closes it on Escape or a click outside; CSS anchor
+ * positioning (.icon-pop in globals.css) places it under the row's button.
+ */
+function PerksEditor({ id, perks, onChange }: { id: (f: string) => string; perks: Perk[]; onChange: (perks: Perk[]) => void }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const popRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const popId = id("icon-picker");
+  const anchor = (i: number) => `--${id(`perk-${i}`)}`;
+
+  const set = (i: number, patch: Partial<Perk>) => onChange(perks.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  const close = () => {
+    if (popRef.current?.matches(":popover-open")) popRef.current.hidePopover();
+  };
+  const pick = (icon: string) => {
+    if (open !== null) set(open, { icon });
+    close();
+  };
+  // The picker stays open and follows the perk: its anchor is the open row's button.
+  const move = (i: number, by: -1 | 1) => {
+    const next = [...perks];
+    [next[i], next[i + by]] = [next[i + by], next[i]];
+    onChange(next);
+    setOpen(i + by);
+  };
+
+  const q = query.trim().toLowerCase();
+  const groups = PERK_ICON_GROUPS.map((g) => ({ ...g, icons: g.icons.filter((o) => !q || `${o.label} ${o.key}`.toLowerCase().includes(q)) })).filter(
+    (g) => g.icons.length,
+  );
+  const current = open === null ? undefined : perks[open];
+
+  return (
+    <fieldset className="mt-4">
+      <legend className="text-sm font-medium">Perks</legend>
+      <ul className="mt-1.5 space-y-2">
+        {perks.map((perk, i) => {
+          const icon = perkIcon(perk.icon);
+          return (
+            <li key={i} className="flex items-center gap-2">
+              <button
+                type="button"
+                popoverTarget={popId}
+                aria-label={`Perk ${i + 1} icon: ${icon?.label ?? "none"}. Change icon or order`}
+                onClick={(e) => {
+                  // Another row's button while the picker is open: move the picker here instead of closing it.
+                  if (open !== null && open !== i) e.preventDefault();
+                  setOpen(i);
+                }}
+                style={{ anchorName: anchor(i) } as React.CSSProperties}
+                className={`grid size-9 shrink-0 place-items-center rounded-lg border bg-white transition-colors hover:border-gold ${
+                  open === i ? "border-gold ring-2 ring-gold/30" : "border-line"
+                }`}
+              >
+                {icon ? (
+                  <icon.Icon className="size-[18px] text-ink/85" strokeWidth={PERK_ICON_STROKE} aria-hidden />
+                ) : (
+                  <Ban className="size-4 text-muted/60" strokeWidth={PERK_ICON_STROKE} aria-hidden />
+                )}
+              </button>
+              <input
+                aria-label={`Perk ${i + 1}`}
+                value={perk.text}
+                maxLength={120}
+                autoFocus={perk.text === "" && i === perks.length - 1}
+                onChange={(e) => set(i, { text: e.target.value })}
+                placeholder="e.g. Traditional lunch"
+                className="field min-w-0"
+              />
+              <button
+                type="button"
+                aria-label={`Remove perk ${i + 1}${perk.text ? `: ${perk.text}` : ""}`}
+                onClick={() => {
+                  close();
+                  onChange(perks.filter((_, j) => j !== i));
+                }}
+                className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-vermilion/10 hover:text-vermilion-dark"
+              >
+                <X className="size-4" aria-hidden />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+
+      <div
+        ref={popRef}
+        id={popId}
+        popover="auto"
+        role="dialog"
+        aria-label={open === null ? "Perk icon" : `Icon for perk ${open + 1}`}
+        onToggle={(e) => {
+          if (e.newState === "open") {
+            setQuery("");
+            searchRef.current?.focus();
+          } else setOpen(null);
+        }}
+        style={{ positionAnchor: anchor(open ?? 0) } as React.CSSProperties}
+        className="icon-pop w-[16.5rem] flex-col overflow-hidden rounded-xl border border-line bg-surface p-0 text-ink shadow-[0_18px_40px_-16px_rgb(28_27_26/0.4)] open:flex"
+      >
+        {current && (
+          <>
+            <div className="border-b border-line p-2.5">
+              <label className="relative block">
+                <span className="sr-only">Search icon</span>
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
+                <input
+                  ref={searchRef}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    e.preventDefault(); // not the form's Save
+                    const first = groups[0]?.icons[0];
+                    if (q && first) pick(first.key);
+                  }}
+                  placeholder="Search icon..."
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-9 w-full rounded-lg border border-line bg-white pl-8 pr-2 text-sm outline-none placeholder:text-muted/80 focus-visible:border-gold focus-visible:ring-2 focus-visible:ring-gold/30"
+                />
+              </label>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+              <button
+                type="button"
+                aria-pressed={!current.icon}
+                onClick={() => pick("")}
+                className={`flex h-10 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors ${
+                  current.icon ? "text-muted hover:bg-white hover:text-ink" : "bg-white text-ink ring-2 ring-gold"
+                }`}
+              >
+                <Ban className="size-[18px] text-muted" strokeWidth={PERK_ICON_STROKE} aria-hidden />
+                None (no icon)
+              </button>
+              {groups.map((g) => (
+                <div key={g.title} role="group" aria-label={g.title} className="mt-3">
+                  <p aria-hidden className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                    {g.title}
+                  </p>
+                  <div className="grid grid-cols-5 gap-1">
+                    {g.icons.map((o) => {
+                      const on = current.icon === o.key;
+                      return (
+                        <button
+                          key={o.key}
+                          type="button"
+                          title={o.label}
+                          aria-label={o.label}
+                          aria-pressed={on}
+                          onClick={() => pick(o.key)}
+                          className={`grid aspect-square place-items-center rounded-lg transition-colors ${
+                            on ? "bg-white text-ink ring-2 ring-gold" : "text-ink/75 hover:bg-white hover:text-ink hover:ring-1 hover:ring-line"
+                          }`}
+                        >
+                          <o.Icon className="size-5" strokeWidth={PERK_ICON_STROKE} aria-hidden />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              {!groups.length && <p className="px-1 py-6 text-center text-sm text-muted">No icon matches “{query.trim()}”</p>}
+            </div>
+
+            <div className="flex gap-1 border-t border-line p-1.5">
+              <button type="button" disabled={open === 0} onClick={() => move(open!, -1)} className="btn min-h-9 flex-1 px-2 text-sm text-muted hover:text-ink">
+                <ChevronUp className="size-4" aria-hidden /> Move up
+              </button>
+              <button
+                type="button"
+                disabled={open === perks.length - 1}
+                onClick={() => move(open!, 1)}
+                className="btn min-h-9 flex-1 px-2 text-sm text-muted hover:text-ink"
+              >
+                <ChevronDown className="size-4" aria-hidden /> Move down
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      <button
+        type="button"
+        disabled={perks.length >= MAX_PERKS}
+        onClick={() => {
+          close();
+          onChange([...perks, { icon: "check", text: "" }]);
+        }}
+        className="btn btn-quiet mt-2 w-full"
+      >
+        <Plus className="size-4" aria-hidden /> Add perk
+      </button>
+      <p className="mt-1 text-xs text-muted">
+        {perks.length
+          ? `${perks.length} of ${MAX_PERKS} · Tap an icon to change, remove or reorder it · Empty perks are dropped on save`
+          : "No perks: the public card shows just the name and price"}
+      </p>
+    </fieldset>
   );
 }

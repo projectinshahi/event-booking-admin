@@ -213,8 +213,49 @@ dialog.drawer-left[open] {
 @keyframes toast-in {
   from {
     opacity: 0;
-    translate: 0 8px;
+    translate: 0 -8px;
   }
+}
+/* The progress bar doubles as the toast's timer (see Toaster.tsx). */
+.toast-bar {
+  animation: toast-bar var(--show-ms) linear forwards;
+}
+.toast:hover .toast-bar,
+.toast:focus-within .toast-bar {
+  animation-play-state: paused;
+}
+@keyframes toast-bar {
+  to {
+    scale: 0 1;
+  }
+}
+
+/* Confirm modal: scales and fades in over a blurred backdrop. */
+dialog.confirm-modal[open] {
+  animation: confirm-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+dialog.confirm-modal[open]::backdrop {
+  animation: confirm-fade 0.2s ease-out;
+}
+@keyframes confirm-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+@keyframes confirm-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* html5-qrcode writes the video's width inline from the box's size at start; fill the box regardless. */
+#qr-reader video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  border-radius: 12px;
+  display: block !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -223,5 +264,24 @@ dialog.drawer-left[open] {
   ::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+  /* Still a timer: without its own duration every toast would vanish at once. */
+  .toast-bar {
+    animation-duration: var(--show-ms) !important;
+  }
+}
+
+/* Perk icon picker (passes page): under its icon button where CSS anchor positioning exists, on whichever
+   side has more room; browsers without it keep the popover's default, centred in the viewport. */
+.icon-pop {
+  max-height: min(28rem, calc(100dvh - 2rem));
+}
+@supports (position-area: bottom) {
+  .icon-pop {
+    margin: 6px 0;
+    max-height: min(28rem, calc(100% - 12px));
+    position-area: bottom span-right;
+    position-try-order: most-height;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
 }

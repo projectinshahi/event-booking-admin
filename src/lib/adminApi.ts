@@ -1,9 +1,10 @@
-// Typed client for the dashboard. Calls go to this app's /api/admin/* proxy, which adds
-// x-admin-key from the HTTP-only session cookie; a 401 sends the organizer back to sign-in.
+// Typed client for the dashboard. Calls go to this app's /api/admin/* proxy, which adds the
+// session token from the HTTP-only cookie; a 401 sends the organizer back to sign-in.
 import { toast } from "@/components/Toaster";
 import { normalizeSearch } from "./format";
 import type {
   AdminSummaryStats,
+  AdminUser,
   BookingFilters,
   BookingRecord,
   ManualPaymentMethod,
@@ -13,12 +14,14 @@ import type {
 } from "./types";
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  /** The parsed error body, e.g. a CheckInConflict for a 409 from /checkin/confirm. */
+  constructor(message: string, readonly status: number, readonly data: Record<string, unknown> = {}) {
     super(message);
   }
 }
 
-type Init = { method?: "GET" | "PATCH"; body?: unknown; signal?: AbortSignal };
+type Method = "GET" | "PATCH" | "POST";
+type Init = { method?: Method; body?: unknown; signal?: AbortSignal };
 
 async function request<T>(path: string, { method = "GET", body, signal }: Init = {}): Promise<T> {
   let res: Response;
@@ -39,14 +42,14 @@ async function request<T>(path: string, { method = "GET", body, signal }: Init =
     throw new ApiError("Session expired", 401);
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(data.error ?? `Request failed (${res.status})`, res.status);
+  if (!res.ok) throw new ApiError(data.error ?? `Request failed (${res.status})`, res.status, data);
   return data as T;
 }
 
 // Reads leave errors to the page; writes always say how they went.
-async function write<T>(path: string, body: unknown, done: (data: T) => string): Promise<T> {
+async function write<T>(path: string, body: unknown, done: (data: T) => string, method: Method = "PATCH"): Promise<T> {
   try {
-    const data = await request<T>(path, { method: "PATCH", body });
+    const data = await request<T>(path, { method, body });
     toast(done(data));
     return data;
   } catch (e) {
@@ -70,10 +73,18 @@ export const adminApi = {
     return request<{ count: number; bookings: BookingRecord[] }>(`/bookings?${q}`, { signal });
   },
 
-  checkIn: (code: string, checkedIn: boolean) =>
-    write<One>(bookingPath(code, "checkin"), { checkedIn }, ({ booking: b }) =>
-      b.checkedIn ? `${b.fullName} checked in` : `Check-in undone for ${b.fullName}`,
-    ),
+  /** Look up a pass by its QR token (scan) or booking code. Read-only. */
+  verifyPass: (q: { token: string } | { bookingCode: string }, signal?: AbortSignal) =>
+    request<One>(`/checkin/verify?${new URLSearchParams(q)}`, { signal }),
+
+  /** One-time, atomic: a pass already used comes back as ApiError 409 with a CheckInConflict body. No toast. */
+  confirmCheckIn: (code: string) => request<One>("/checkin/confirm", { method: "POST", body: { bookingCode: code } }),
+
+  checkIn: (code: string) =>
+    write<One>("/checkin/confirm", { bookingCode: code }, ({ booking: b }) => `${b.fullName} checked in`, "POST"),
+
+  undoCheckIn: (code: string) =>
+    write<One>("/checkin/undo", { bookingCode: code }, ({ booking: b }) => `Check-in undone for ${b.fullName}`, "POST"),
 
   markPaid: (code: string, paymentMethod: ManualPaymentMethod) =>
     write<One>(bookingPath(code, "mark-paid"), { paymentMethod }, ({ booking: b }) => `${b.bookingCode} marked paid`),
@@ -93,10 +104,11 @@ export function bookingActions(setList: SetList, afterChange: () => void) {
     async toggleCheckIn(b: BookingRecord) {
       put({ ...b, checkedIn: !b.checkedIn });
       try {
-        put((await adminApi.checkIn(b.bookingCode, !b.checkedIn)).booking);
+        put((await (b.checkedIn ? adminApi.undoCheckIn : adminApi.checkIn)(b.bookingCode)).booking);
         afterChange();
-      } catch {
-        put(b); // roll back; the toast already said why
+      } catch (e) {
+        // Roll back (the toast already said why), or show who got there first.
+        put((e instanceof ApiError && (e.data.booking as BookingRecord | undefined)) || b);
       }
     },
     async markPaid(b: BookingRecord, method: ManualPaymentMethod) {
@@ -106,14 +118,17 @@ export function bookingActions(setList: SetList, afterChange: () => void) {
   };
 }
 
-export async function signIn(key: string) {
-  const res = await fetch("/api/session", {
+export async function signIn(email: string, password: string): Promise<AdminUser> {
+  const res = await fetch("/api/admin/auth/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key }),
+    body: JSON.stringify({ email, password }),
   }).catch(() => null);
   if (!res) throw new Error("No connection. Check the network and try again.");
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? "Sign-in failed");
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 400) throw new Error("Enter your email and password.");
+  if (!res.ok) throw new Error(data.error ?? "Sign-in failed. Try again.");
+  return data.user;
 }
 
-export const signOut = () => fetch("/api/session", { method: "DELETE" });
+export const signOut = () => fetch("/api/admin/auth/logout", { method: "POST" });

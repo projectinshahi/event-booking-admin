@@ -1,9 +1,10 @@
 "use client";
 
-import { Check, Copy, MessageCircle, Phone, UserCheck } from "lucide-react";
+import { Check, Copy, MessageCircle, Phone, RotateCcw, UserCheck } from "lucide-react";
 import { useState } from "react";
 import { STATUS_LABEL, TIER_LABEL, telLink, whatsappLink } from "@/lib/format";
 import type { PassTierId, PaymentStatus } from "@/lib/types";
+import { confirm } from "./ConfirmModal";
 import { toast } from "./Toaster";
 
 const TIER_STYLE: Record<PassTierId, string> = {
@@ -12,10 +13,11 @@ const TIER_STYLE: Record<PassTierId, string> = {
   premium: "border-ink bg-ink text-[#ecdcad]",
 };
 
-export function TierBadge({ tier }: { tier: PassTierId }) {
+/** Colour comes from the tier slot; the label is the organizer's name for it (passName on a booking). */
+export function TierBadge({ tier, name }: { tier: PassTierId; name?: string }) {
   return (
     <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium ${TIER_STYLE[tier]}`}>
-      {TIER_LABEL[tier] ?? tier}
+      {name || TIER_LABEL[tier] || tier}
     </span>
   );
 }
@@ -46,6 +48,7 @@ export function CopyButton({ value, label }: { value: string; label: string }) {
         e.stopPropagation();
         navigator.clipboard.writeText(value).then(
           () => {
+            toast(`${label[0].toUpperCase()}${label.slice(1)} copied`);
             setCopied(true);
             setTimeout(() => setCopied(false), 1500);
           },
@@ -85,9 +88,18 @@ export function CheckInToggle({ checkedIn, name, onToggle, className = "" }: {
       type="button"
       aria-pressed={checkedIn}
       title={checkedIn ? "Undo check-in" : "Check in at the door"}
-      onClick={(e) => {
+      onClick={async (e) => {
         e.stopPropagation();
-        if (!checkedIn || confirm(`Undo check-in for ${name}?`)) onToggle();
+        const ok =
+          !checkedIn ||
+          (await confirm({
+            tone: "danger",
+            icon: RotateCcw,
+            title: "Undo check-in?",
+            message: `This will mark ${name}'s pass as not checked in, so it can be scanned again at the entrance.`,
+            confirmLabel: "Undo check-in",
+          }));
+        if (ok) onToggle();
       }}
       className={`btn ${checkedIn ? "border border-emerald/40 bg-emerald-wash text-emerald-dark hover:border-emerald" : "btn-quiet"} ${className}`}
     >

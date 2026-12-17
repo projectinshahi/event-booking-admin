@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, DoorOpen, Download, IndianRupee, ReceiptText, RotateCw, Search, SearchX, Ticket, X } from "lucide-react";
+import { Download, ReceiptText, RotateCw, Search, SearchX, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { BookingDrawer } from "@/components/BookingDrawer";
 import { CheckInToggle, ContactLinks, CopyButton, Meter, Skeleton, StatusBadge, TierBadge } from "@/components/ui";
@@ -115,7 +115,7 @@ export default function OverviewPage() {
                 onChange={setTier}
                 options={[
                   { value: "", label: "All" },
-                  ...PASS_TIERS.map((t) => ({ value: t, label: TIER_LABEL[t], hint: summary?.byTier[t] && inr(summary.byTier[t].priceInr) })),
+                  ...PASS_TIERS.map((t) => ({ value: t, label: summary?.byTier[t]?.name ?? TIER_LABEL[t], hint: summary?.byTier[t] && inr(summary.byTier[t].priceInr) })),
                 ]}
               />
               <Segmented
@@ -171,66 +171,95 @@ export default function OverviewPage() {
   );
 }
 
-function Kpi({ icon: Icon, label, value, children }: {
-  icon: typeof Ticket;
-  label: React.ReactNode;
-  value: React.ReactNode;
-  children: React.ReactNode;
-}) {
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col rounded-xl border border-line bg-surface p-3.5 sm:p-5">
-      <p className="flex items-center gap-2 text-xs text-muted sm:text-sm">
-        <Icon className="size-4 shrink-0" aria-hidden />
-        <span>{label}</span>
-      </p>
-      <p className="mt-2 text-xl font-bold tracking-tight sm:text-3xl">{value}</p>
-      <div className="mt-auto pt-3 text-xs text-muted sm:text-[13px]">{children}</div>
+    <div>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="mt-0.5 text-lg font-semibold">{children}</dd>
     </div>
   );
 }
 
-function Kpis({ s }: { s: AdminSummaryStats }) {
-  const capacity = PASS_TIERS.reduce((n, t) => n + (s.byTier[t]?.seatCap ?? 0), 0);
-  const pending = s.byStatus.pending;
-  const of = (n: number) => <span className="text-sm font-normal text-muted sm:text-base"> / {n}</span>;
+const of = (n: number | string) => <span className="text-sm font-normal text-muted"> / {n}</span>;
+
+/** Per tier: paid seats against capacity, guests admitted, money in. Seats, not bookings: a 3-seat booking is 3 guests. */
+function TierCard({ tier, s }: { tier: PassTierId; s: AdminSummaryStats }) {
+  const t = s.byTier[tier];
+  const paid = t?.byStatus.paid;
+  const sold = paid?.seats ?? 0;
+  const cap = t?.seatCap ?? 0;
+  const inside = paid?.checkedInSeats ?? 0;
+  const name = t?.name ?? TIER_LABEL[tier];
   return (
-    <section aria-label="Summary" className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <Kpi icon={IndianRupee} label="Revenue collected" value={inr(s.totalCollectedInr)}>
-        <dl className="grid gap-0.5">
-          {PASS_TIERS.map((t) => (
-            <div key={t} className="flex justify-between gap-2">
-              <dt>{TIER_LABEL[t]}</dt>
-              <dd className="font-medium text-ink">{inr(s.byTier[t]?.byStatus.paid?.amountInr ?? 0)}</dd>
-            </div>
-          ))}
-        </dl>
-      </Kpi>
-      <Kpi icon={Ticket} label="Passes sold" value={<>{s.paidSeats}{of(capacity)}</>}>
-        <Meter value={s.paidSeats} max={capacity} tone="bg-gold" label="Paid seats of capacity" />
-        <p className="mt-2">
-          paid seats of {capacity} capacity · {s.paidBookings} {s.paidBookings === 1 ? "booking" : "bookings"}
+    <article aria-label={name} className="flex flex-col rounded-xl border border-line bg-surface p-4 sm:p-5">
+      <div className="flex items-center justify-between gap-2">
+        <TierBadge tier={tier} name={name} />
+        {t && <span className="text-xs text-muted">{inr(t.priceInr)} a seat</span>}
+      </div>
+      <p className="mt-3 text-3xl font-bold tracking-tight">
+        {sold}
+        {of(`${cap} sold`)}
+      </p>
+      <div className="mt-2">
+        <Meter value={sold} max={cap} tone="bg-gold" label={`${name} seats sold of capacity`} />
+      </div>
+      <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-3">
+        <Stat label="Checked in">
+          {inside}
+          {of(sold)}
+        </Stat>
+        <Stat label="Revenue">{inr(paid?.amountInr ?? 0)}</Stat>
+      </dl>
+    </article>
+  );
+}
+
+function TotalCard({ s }: { s: AdminSummaryStats }) {
+  const capacity = PASS_TIERS.reduce((n, t) => n + (s.byTier[t]?.seatCap ?? 0), 0);
+  const expected = Math.max(0, s.paidSeats - s.checkedInSeats);
+  const pending = s.byStatus.pending;
+  return (
+    <article aria-label="All passes" className="order-first flex flex-col rounded-xl border-2 border-ink bg-surface p-4 sm:p-5 xl:order-none">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-bold uppercase tracking-wider">Total</h2>
+        <span className="text-xs text-muted">{inr(s.totalCollectedInr)} collected</span>
+      </div>
+      <p className="mt-3 text-3xl font-bold tracking-tight">
+        {s.paidSeats}
+        {of(`${capacity} sold`)}
+      </p>
+      <div className="mt-2">
+        <Meter value={s.checkedInSeats} max={s.paidSeats} tone="bg-emerald" label="Guests checked in of seats sold" />
+      </div>
+      <dl className="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-3">
+        <Stat label="Checked in">{s.checkedInSeats}</Stat>
+        <Stat label="Still expected">{expected}</Stat>
+      </dl>
+      {(pending?.bookings ?? 0) > 0 && (
+        <p className="mt-3 text-xs text-muted">
+          {plural(pending!.bookings, "unpaid booking")} · {inr(pending!.amountInr)} not collected
         </p>
-      </Kpi>
-      <Kpi icon={Clock} label={<>Pending<span className="hidden sm:inline"> / pay at venue</span></>} value={s.pendingBookings}>
-        <p>
-          <span className="font-medium text-ink">{inr(pending?.amountInr ?? 0)}</span> to collect
-        </p>
-        <p>
-          {pending?.seats ?? 0} unpaid {pending?.seats === 1 ? "seat" : "seats"}
-          {s.failedBookings ? ` · ${s.failedBookings} failed` : ""}
-        </p>
-      </Kpi>
-      <Kpi icon={DoorOpen} label="Door check-ins" value={<>{s.checkedIn}{of(s.paidBookings)}</>}>
-        <Meter value={s.checkedIn} max={s.paidBookings} tone="bg-emerald" label="Checked in of confirmed" />
-        <p className="mt-2">confirmed bookings admitted</p>
-      </Kpi>
+      )}
+    </article>
+  );
+}
+
+function Kpis({ s }: { s: AdminSummaryStats }) {
+  return (
+    <section aria-label="Passes sold and checked in" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {PASS_TIERS.map((t) => (
+        <TierCard key={t} tier={t} s={s} />
+      ))}
+      <TotalCard s={s} />
     </section>
   );
 }
 
 function KpiSkeleton() {
   return (
-    <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" aria-busy="true" aria-label="Loading summary">
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-busy="true" aria-label="Loading summary">
       {[0, 1, 2, 3].map((i) => (
         <div key={i} className="rounded-xl border border-line bg-surface p-3.5 sm:p-5">
           <Skeleton className="h-4 w-24" />
@@ -294,7 +323,6 @@ function BookingTable({ bookings, onOpen, onToggle }: ListProps) {
             <th scope="col" className="py-2.5 pl-4 pr-3 font-medium">Booking</th>
             <th scope="col" className="px-3 py-2.5 font-medium">Attendee</th>
             <th scope="col" className="px-3 py-2.5 font-medium">Pass & seats</th>
-            <th scope="col" className="px-3 py-2.5 font-medium">Focus area</th>
             <th scope="col" className="px-3 py-2.5 font-medium">Payment</th>
             <th scope="col" className="py-2.5 pl-3 pr-4 text-right font-medium">Actions</th>
           </tr>
@@ -314,13 +342,10 @@ function BookingTable({ bookings, onOpen, onToggle }: ListProps) {
                 </span>
               </td>
               <td className="px-3 py-3">
-                <TierBadge tier={b.passTier} />
+                <TierBadge tier={b.passTier} name={b.passName} />
                 <span className="mt-1 block text-xs text-muted">
                   {b.seats} {b.seats === 1 ? "seat" : "seats"}
                 </span>
-              </td>
-              <td className="px-3 py-3">
-                <span className="inline-flex rounded-md bg-washi px-2 py-0.5 text-xs">{b.focusArea}</span>
               </td>
               <td className="px-3 py-3">
                 <div className="flex items-center gap-2">
@@ -372,11 +397,10 @@ function BookingCards({ bookings, onOpen, onToggle }: ListProps) {
             <StatusBadge status={b.paymentStatus} />
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-            <TierBadge tier={b.passTier} />
+            <TierBadge tier={b.passTier} name={b.passName} />
             <span className="text-muted">
               {b.seats} {b.seats === 1 ? "seat" : "seats"}
             </span>
-            <span className="rounded-md bg-washi px-2 py-0.5 text-xs">{b.focusArea}</span>
           </div>
           <div className="mt-2 flex min-w-0 items-center gap-1.5 text-sm">
             <span className="font-medium">{inr(b.totalAmountInr)}</span>

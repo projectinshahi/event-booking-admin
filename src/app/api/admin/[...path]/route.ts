@@ -2,29 +2,34 @@ import type { NextRequest } from "next/server";
 import { ADMIN_COOKIE, BACKEND_URL } from "@/lib/session";
 
 // Same-origin proxy to the Express admin API: /api/admin/<path> -> BACKEND_URL/api/admin/<path>.
-// The cookie is SameSite=Strict, so another site can't drive these PATCHes with it.
+// The backend's session cookie (HTTP-only JWT) is relayed onto this origin at login and sent back to the
+// backend as a Bearer token, so page scripts never see it. SameSite=Lax keeps other sites from driving
+// these POSTs/PATCHes with it.
 async function forward(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
-  const key = req.cookies.get(ADMIN_COOKIE)?.value;
-  if (!key) return Response.json({ error: "Unauthorized" }, { status: 401 });
-
   const { path } = await params;
   if (path.some((s) => s === "." || s === "..")) return Response.json({ error: "Not found" }, { status: 404 });
+
+  const token = req.cookies.get(ADMIN_COOKIE)?.value;
+  const isLogin = path.join("/") === "auth/login";
+  if (!token && !isLogin) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
   const body = req.method === "GET" ? undefined : await req.text();
   try {
     const res = await fetch(`${BACKEND_URL}/api/admin/${path.map(encodeURIComponent).join("/")}${req.nextUrl.search}`, {
       method: req.method,
-      headers: { "x-admin-key": key, ...(body ? { "content-type": "application/json" } : {}) },
+      headers: {
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(body ? { "content-type": "application/json" } : {}),
+      },
       body,
       cache: "no-store",
     });
-    return new Response(res.body, {
-      status: res.status,
-      headers: { "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" },
-    });
+    const headers = new Headers({ "content-type": res.headers.get("content-type") ?? "application/json", "cache-control": "no-store" });
+    for (const c of res.headers.getSetCookie()) headers.append("set-cookie", c); // login sets, logout clears
+    return new Response(res.body, { status: res.status, headers });
   } catch {
     return Response.json({ error: "Can't reach the booking server" }, { status: 502 });
   }
 }
 
-export { forward as GET, forward as PATCH };
+export { forward as GET, forward as PATCH, forward as POST };

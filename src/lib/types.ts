@@ -14,6 +14,9 @@ export interface BookingRecord {
   bookingCode: string; // WS-DEC24-XXXXXX
   fullName: string;
   phone: string; // +91XXXXXXXXXX
+  /** Required and OTP-verified for new bookings; missing on bookings made before email verification. */
+  email?: string;
+  emailVerified?: boolean;
   focusArea: FocusArea;
   passTier: PassTierId;
   passName: string;
@@ -27,28 +30,43 @@ export interface BookingRecord {
   /** Razorpay's method (upi, card, netbanking, wallet…) or a ManualPaymentMethod. */
   paymentMethod?: string;
   paidAt?: string;
+  /** Minted when the booking turns paid; the QR on the attendee's pass. */
+  qrToken?: string;
   checkedIn: boolean;
+  checkedInAt?: string | null;
+  /** Email of the admin who scanned the pass in. */
+  checkedInBy?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** `icon` is a key of PERK_ICONS (lib/perkIcons.ts); the public site maps the same keys. */
+export interface Perk {
+  icon: string;
+  text: string;
 }
 
 export interface PassTierConfig {
   tierId: PassTierId;
   name: string;
+  /** One line under the name on the public phone card. */
+  tagline: string;
   priceInr: number;
   seatCap: number;
-  perks: string[];
+  perks: Perk[];
   active: boolean;
   /** Paid + pay-at-venue + in-checkout seats (GET /api/admin/passes only). */
   seatsTaken: number;
 }
 
-export type PassTierUpdate = Partial<Pick<PassTierConfig, "name" | "priceInr" | "seatCap" | "perks" | "active">>;
+export type PassTierUpdate = Partial<Pick<PassTierConfig, "name" | "tagline" | "priceInr" | "seatCap" | "perks" | "active">>;
 
 export interface Totals {
   bookings: number;
   seats: number;
   amountInr: number;
+  /** Seats (guests) of checked-in bookings. */
+  checkedInSeats: number;
 }
 
 export interface AdminSummaryStats {
@@ -60,6 +78,8 @@ export interface AdminSummaryStats {
   totalCollectedInr: number;
   /** Bookings (not seats) checked in at the door. */
   checkedIn: number;
+  /** Paid seats (guests) checked in at the door. */
+  checkedInSeats: number;
   byStatus: Partial<Record<PaymentStatus, Totals>>;
   byTier: Partial<
     Record<PassTierId, { name: string; priceInr: number; seatCap: number; byStatus: Partial<Record<PaymentStatus, Totals>> }>
@@ -70,4 +90,20 @@ export interface BookingFilters {
   tier?: PassTierId | "";
   status?: PaymentStatus | "";
   search?: string;
+}
+
+export type AdminRole = "organizer" | "staff";
+export interface AdminUser {
+  email: string;
+  name: string;
+  role: AdminRole;
+}
+
+/** POST /checkin/confirm 409 body. */
+export interface CheckInConflict {
+  error: string;
+  alreadyCheckedIn?: boolean;
+  checkedInAt?: string;
+  checkedInBy?: string | null;
+  booking?: BookingRecord;
 }

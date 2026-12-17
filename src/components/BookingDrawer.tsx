@@ -4,6 +4,7 @@ import { Banknote, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { inr, longDate, methodLabel, phoneDisplay } from "@/lib/format";
 import type { BookingRecord, ManualPaymentMethod } from "@/lib/types";
+import { confirm } from "./ConfirmModal";
 import { CheckInToggle, ContactLinks, CopyButton, StatusBadge, TierBadge } from "./ui";
 
 const HELPLINE = "98986 75423";
@@ -47,7 +48,14 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
 
   async function markPaid(b: BookingRecord) {
     const how = method === "cash" ? "cash" : "direct UPI";
-    if (!confirm(`Record ${inr(b.totalAmountInr)} received by ${how} from ${b.fullName}? This can't be undone here.`)) return;
+    const ok = await confirm({
+      tone: "success",
+      icon: Banknote,
+      title: "Mark as paid?",
+      message: `Record ${inr(b.totalAmountInr)} received by ${how} from ${b.fullName}. This can't be undone here.`,
+      confirmLabel: `Mark ${inr(b.totalAmountInr)} paid`,
+    });
+    if (!ok) return;
     setPaying(true);
     try {
       await onMarkPaid(b, method);
@@ -90,7 +98,10 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
               {b.fullName}
             </h2>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-sm text-muted">{phoneDisplay(b.phone)}</span>
+              <span className="min-w-0 text-sm text-muted">
+                {phoneDisplay(b.phone)}
+                {b.email && <span className="block break-all">{b.email}</span>}
+              </span>
               <ContactLinks phone={b.phone} name={b.fullName} />
             </div>
           </header>
@@ -100,11 +111,8 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
               <h3 id="order-h" className="text-sm font-medium">Order</h3>
               <dl className="mt-1 divide-y divide-line">
                 <Row label="Pass">
-                  <span className="inline-flex items-center gap-2">
-                    {b.passName} <TierBadge tier={b.passTier} />
-                  </span>
+                  <TierBadge tier={b.passTier} name={b.passName} />
                 </Row>
-                <Row label="Focus area">{b.focusArea}</Row>
                 <Row label="Booked">{longDate(b.createdAt)}</Row>
               </dl>
               <div className="mt-3 flex items-baseline justify-between gap-3 rounded-lg border border-line bg-washi/60 px-4 py-3">
@@ -170,7 +178,16 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
           </div>
 
           <footer className="flex items-center justify-between gap-3 border-t border-line px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <span className="text-sm text-muted">{b.checkedIn ? "Admitted at the door" : "Not checked in yet"}</span>
+            <span className="min-w-0 text-sm text-muted">
+              {b.checkedIn ? (
+                <>
+                  Admitted {b.checkedInAt ? longDate(b.checkedInAt) : "at the door"}
+                  {b.checkedInBy && <span className="block break-all">by {b.checkedInBy}</span>}
+                </>
+              ) : (
+                "Not checked in yet"
+              )}
+            </span>
             <CheckInToggle checkedIn={b.checkedIn} name={b.fullName} onToggle={() => onToggleCheckIn(b)} />
           </footer>
         </div>

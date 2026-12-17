@@ -1,5 +1,6 @@
 // Run: npm run check
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { inr, methodLabel, normalizeSearch, phoneDisplay, telLink, toCsv, whatsappLink } from "./format.ts";
 import type { BookingRecord } from "./types.ts";
 
@@ -25,6 +26,7 @@ const row: BookingRecord = {
   bookingCode: "WS-DEC24-AB12CD",
   fullName: '=HYPERLINK("http://x","Asha")',
   phone: "+919876543210",
+  email: "asha@example.com",
   focusArea: "Inner Peace",
   passTier: "standard",
   passName: "Standard Pass",
@@ -38,15 +40,23 @@ const row: BookingRecord = {
   paymentMethod: "card",
   paidAt: "2026-12-16T09:34:00.000Z",
   checkedIn: true,
+  checkedInAt: "2026-12-24T04:00:00.000Z",
+  checkedInBy: "door@sirus.in",
   createdAt: "2026-12-16T09:30:00.000Z",
   updatedAt: "2026-12-16T09:34:00.000Z",
 };
 const [header, line] = toCsv([row]).split("\r\n");
-assert.ok(header.startsWith('"Booking Code","Booked At (IST)","Full Name","Phone"'));
+assert.ok(header.startsWith('"Booking Code","Booked At (IST)","Full Name","Phone","Email"'));
 assert.ok(line.includes(`"'=HYPERLINK(""http://x"",""Asha"")"`), "formula is neutralised and quotes doubled");
-assert.ok(line.includes('"9876543210","Standard","2","1499","2998","Inner Peace","Paid","Card","order_1","pay_1"'));
+assert.ok(line.includes('"9876543210","asha@example.com","Standard Pass","2","1499","2998","Paid","Card","order_1","pay_1"'));
 assert.ok(line.includes("16 Dec 2026, 3:04"), "paidAt rendered in IST");
-assert.ok(line.endsWith('"Yes"'));
+assert.ok(line.endsWith('"Yes","24 Dec 2026, 9:30 am","door@sirus.in"'), line);
 assert.equal(toCsv([]).split("\r\n").length, 1, "header only when empty");
+
+// lib/perkIcons.ts is shared with the other Next.js app by copy: both must stay byte-identical.
+const twin = new URL("../../../event-booking-frontend/src/lib/perkIcons.ts", import.meta.url);
+if (existsSync(twin)) {
+  assert.equal(readFileSync(new URL("./perkIcons.ts", import.meta.url), "utf8"), readFileSync(twin, "utf8"), "perkIcons.ts differs from event-booking-frontend's copy: copy one over the other");
+}
 
 console.log("format checks passed");

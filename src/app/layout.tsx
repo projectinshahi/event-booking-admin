@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Lora, Roboto } from "next/font/google";
+import { ConfirmHost } from "@/components/ConfirmModal";
 import { Toaster } from "@/components/Toaster";
 import "./globals.css";
 
@@ -19,6 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`${roboto.variable} ${lora.variable}`}>
       <body>
         {children}
+        <ConfirmHost />
         <Toaster />
       </body>
     </html>

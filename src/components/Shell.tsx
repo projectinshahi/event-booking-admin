@@ -5,7 +5,9 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { confirm } from "@/components/ConfirmModal";
 import { signOut } from "@/lib/adminApi";
+import type { AdminUser } from "@/lib/types";
 
 const NAV = [
   { href: "/admin", label: "Overview & Bookings", icon: LayoutList },
@@ -73,13 +75,22 @@ function Nav({ pathname }: { pathname: string }) {
   );
 }
 
-function LogoutButton() {
+function LogoutButton({ user }: { user: AdminUser | null }) {
   const [busy, setBusy] = useState(false);
   return (
+    <>
+    {user && (
+      <p className="mb-1 truncate px-3 text-xs text-muted" title={user.email}>
+        <span className="font-medium text-ink">{user.name}</span> · {user.role === "organizer" ? "Organizer" : "Door staff"}
+        <span className="block truncate">{user.email}</span>
+      </p>
+    )}
     <button
       type="button"
       disabled={busy}
       onClick={async () => {
+        const ok = await confirm({ icon: LogOut, title: "Log out?", message: "You'll need your email and password to sign back in.", confirmLabel: "Logout" });
+        if (!ok) return;
         setBusy(true);
         await signOut().catch(() => {});
         window.location.assign("/admin/login"); // full reload drops any cached dashboard data
@@ -89,10 +100,11 @@ function LogoutButton() {
       <LogOut className="size-[18px]" aria-hidden />
       {busy ? "Logging out…" : "Logout"}
     </button>
+    </>
   );
 }
 
-export function Shell({ children }: { children: React.ReactNode }) {
+export function Shell({ children, user }: { children: React.ReactNode; user: AdminUser | null }) {
   const pathname = usePathname();
   const menu = useRef<HTMLDialogElement>(null);
 
@@ -108,7 +120,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         <EventCard />
         <Nav pathname={pathname} />
         <div className="mt-auto border-t border-line pt-3">
-          <LogoutButton />
+          <LogoutButton user={user} />
         </div>
       </aside>
 
@@ -149,7 +161,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <EventCard />
           <Nav pathname={pathname} />
           <div className="mt-auto border-t border-line pt-3">
-            <LogoutButton />
+            <LogoutButton user={user} />
           </div>
         </div>
       </dialog>

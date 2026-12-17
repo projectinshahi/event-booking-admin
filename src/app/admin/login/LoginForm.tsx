@@ -1,12 +1,14 @@
 "use client";
 
-import { KeyRound } from "lucide-react";
+import { Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 import Image from "next/image";
 import { useState } from "react";
 import { signIn } from "@/lib/adminApi";
 
 export function LoginForm({ expired }: { expired: boolean }) {
-  const [key, setKey] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -15,13 +17,15 @@ export function LoginForm({ expired }: { expired: boolean }) {
     setBusy(true);
     setError("");
     try {
-      await signIn(key);
+      await signIn(email.trim(), password);
       window.location.assign("/admin");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed");
       setBusy(false);
     }
   }
+
+  const described = error ? "login-error" : undefined;
 
   return (
     <div className="w-full max-w-sm">
@@ -39,38 +43,71 @@ export function LoginForm({ expired }: { expired: boolean }) {
           </p>
         )}
 
-        <form onSubmit={submit} className="mt-6">
-          <label htmlFor="key" className="text-sm font-medium">
-            Admin access key
-          </label>
-          <div className="relative mt-1.5">
-            <KeyRound className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
-            <input
-              id="key"
-              type="password"
-              autoComplete="current-password"
-              autoFocus
-              required
-              value={key}
-              onChange={(e) => setKey(e.target.value)}
-              aria-invalid={Boolean(error)}
-              aria-describedby={error ? "key-error" : "key-help"}
-              className="field pl-9 font-mono"
-            />
+        <form onSubmit={submit} className="mt-6 space-y-4">
+          <div>
+            <label htmlFor="email" className="text-sm font-medium">
+              Email
+            </label>
+            <div className="relative mt-1.5">
+              <Mail className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
+              <input
+                id="email"
+                type="email"
+                inputMode="email"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                autoFocus
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                aria-invalid={Boolean(error)}
+                aria-describedby={described}
+                className="field pl-9"
+              />
+            </div>
           </div>
-          {error ? (
-            <p id="key-error" role="alert" className="mt-2 text-sm text-vermilion-dark">
+
+          <div>
+            <label htmlFor="password" className="text-sm font-medium">
+              Password
+            </label>
+            <div className="relative mt-1.5">
+              <LockKeyhole className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
+              <input
+                id="password"
+                type={show ? "text" : "password"}
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                aria-invalid={Boolean(error)}
+                aria-describedby={described}
+                className="field pl-9 pr-11"
+              />
+              <button
+                type="button"
+                onClick={() => setShow((s) => !s)}
+                aria-label={show ? "Hide password" : "Show password"}
+                aria-pressed={show}
+                className="absolute right-1 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-md text-muted hover:text-ink"
+              >
+                {show ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <p id="login-error" role="alert" className="text-sm text-vermilion-dark">
               {error}
             </p>
-          ) : (
-            <p id="key-help" className="mt-2 text-xs text-muted">
-              The organizer key from the booking system setup. Door staff can use the same key.
-            </p>
           )}
-          <button type="submit" disabled={busy} className="btn btn-primary mt-6 min-h-11 w-full">
-            {busy ? "Checking key…" : "Sign in"}
+
+          <button type="submit" disabled={busy} className="btn btn-primary min-h-11 w-full">
+            {busy ? "Signing in…" : "Sign in"}
           </button>
         </form>
+        <p className="mt-4 text-xs text-muted">Organizer and door-staff accounts are set up with npm run seed:admin on the booking server.</p>
       </div>
     </div>
   );

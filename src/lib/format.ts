@@ -52,17 +52,19 @@ const CSV_COLUMNS: [string, (b: BookingRecord) => string | number][] = [
   ["Booked At (IST)", (b) => longDate(b.createdAt)],
   ["Full Name", (b) => b.fullName],
   ["Phone", (b) => b.phone.replace(/^\+91/, "")],
-  ["Pass", (b) => TIER_LABEL[b.passTier] ?? b.passTier],
+  ["Email", (b) => b.email ?? ""],
+  ["Pass", (b) => b.passName || TIER_LABEL[b.passTier] || b.passTier],
   ["Seats", (b) => b.seats],
   ["Unit Price (INR)", (b) => b.unitPriceInr],
   ["Total (INR)", (b) => b.totalAmountInr],
-  ["Focus Area", (b) => b.focusArea],
   ["Payment Status", (b) => STATUS_LABEL[b.paymentStatus] ?? b.paymentStatus],
   ["Payment Method", methodLabel],
   ["Razorpay Order ID", (b) => b.razorpayOrderId ?? ""],
   ["Razorpay Payment ID", (b) => b.razorpayPaymentId ?? ""],
   ["Paid At (IST)", (b) => (b.paidAt ? longDate(b.paidAt) : "")],
   ["Checked In", (b) => (b.checkedIn ? "Yes" : "No")],
+  ["Checked In At (IST)", (b) => (b.checkedInAt ? longDate(b.checkedInAt) : "")],
+  ["Checked In By", (b) => b.checkedInBy ?? ""],
 ];
 
 // Every cell is quoted. Names come from the public booking form, so a leading = + - @ gets an
