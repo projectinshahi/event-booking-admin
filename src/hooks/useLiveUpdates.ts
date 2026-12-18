@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 // Same file in event-booking-frontend and event-booking-admin: `npm run check` in either fails if they differ.
 
-const SETTLE_MS = 300; // a payment sends two events: refetch once
+const SETTLE_MS = 300; // a payment signals the organizers twice: refetch once
 const RETRY_FIRST_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
 
@@ -12,13 +12,15 @@ const RETRY_MAX_MS = 30_000;
 export type LiveStatus = "connecting" | "live" | "reconnecting";
 
 /**
- * Calls `onChange`, a quiet background refetch, when the Server-Sent Events stream at `url` sends one of
- * `events`; when a dropped stream comes back (events may have been missed meanwhile); and when a tab that
- * slept in the background is shown again. The browser retries plain network drops itself, but an error
- * answer (a 502 while the server redeploys, a 401) closes the stream for good, so that case retries here.
- * Returns the stream's state, for a "Live" badge.
+ * Follows the Server-Sent Events stream at `url`. One of `events` that carries data (the visitors' pass list) is
+ * handed straight to `onChange(data)`, to patch state in place: no refetch. A bare signal (the organizers'
+ * stream) calls `onChange()` for a quiet refetch, once per burst; so does a stream that comes back after a
+ * drop, as signals may have been missed meanwhile. A tab shown again reconnects at once, so a phone that slept
+ * on a dead connection catches up (the server sends the pass list to every new connection). The browser
+ * retries plain network drops itself, but an error answer (a 502 while the server redeploys, a 401) closes the
+ * stream for good, so that case retries here. Returns the stream's state, for a "Live" badge.
  */
-export function useLiveUpdates(url: string, events: readonly string[], onChange: () => void): LiveStatus {
+export function useLiveUpdates(url: string, events: readonly string[], onChange: (data?: unknown) => void): LiveStatus {
   const [status, setStatus] = useState<LiveStatus>("connecting");
   const latest = useRef(onChange);
   useEffect(() => {
@@ -32,9 +34,14 @@ export function useLiveUpdates(url: string, events: readonly string[], onChange:
     let settle: ReturnType<typeof setTimeout> | undefined;
     let delay = RETRY_FIRST_MS;
     let missed = false;
-    const fire = () => {
+    const refetch = () => {
       clearTimeout(settle);
       settle = setTimeout(() => latest.current(), SETTLE_MS);
+    };
+    const onEvent = (e: Event) => {
+      const data: unknown = JSON.parse((e as MessageEvent<string>).data);
+      if (data === null) refetch();
+      else latest.current(data);
     };
 
     const connect = () => {
@@ -42,7 +49,7 @@ export function useLiveUpdates(url: string, events: readonly string[], onChange:
       source.onopen = () => {
         setStatus("live");
         delay = RETRY_FIRST_MS;
-        if (missed) fire();
+        if (missed) refetch();
         missed = false;
       };
       source.onerror = () => {
@@ -52,10 +59,14 @@ export function useLiveUpdates(url: string, events: readonly string[], onChange:
         retry = setTimeout(connect, delay);
         delay = Math.min(delay * 2, RETRY_MAX_MS);
       };
-      for (const name of names.split(",")) source.addEventListener(name, fire);
+      for (const name of names.split(",")) source.addEventListener(name, onEvent);
     };
     const onVisible = () => {
-      if (document.visibilityState === "visible") fire();
+      if (document.visibilityState !== "visible") return;
+      clearTimeout(retry);
+      source?.close();
+      missed = true;
+      connect();
     };
 
     connect();

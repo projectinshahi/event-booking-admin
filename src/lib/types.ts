@@ -53,13 +53,15 @@ export interface PassTierConfig {
   tagline: string;
   priceInr: number;
   seatCap: number;
+  /** The most seats one booking can take (1 to 50). */
+  maxSeatsPerBooking: number;
   perks: Perk[];
   active: boolean;
   /** Paid + pay-at-venue + in-checkout seats (GET /api/admin/passes only). */
   seatsTaken: number;
 }
 
-export type PassTierUpdate = Partial<Pick<PassTierConfig, "name" | "tagline" | "priceInr" | "seatCap" | "perks" | "active">>;
+export type PassTierUpdate = Partial<Pick<PassTierConfig, "name" | "tagline" | "priceInr" | "seatCap" | "maxSeatsPerBooking" | "perks" | "active">>;
 
 export interface Totals {
   bookings: number;

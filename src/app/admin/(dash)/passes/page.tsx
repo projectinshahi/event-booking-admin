@@ -80,6 +80,7 @@ const toForm = (p: PassTierConfig) => ({
   tagline: p.tagline,
   priceInr: String(p.priceInr),
   seatCap: String(p.seatCap),
+  maxSeatsPerBooking: String(p.maxSeatsPerBooking),
   perks: p.perks.map((x) => ({ icon: x.icon ?? "", text: x.text })),
   active: p.active,
 });
@@ -99,6 +100,8 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
   const cap = Number(form.seatCap);
   // Same rule as the API: a changed cap can't drop below seats already sold, reserved or mid-checkout.
   const capTooLow = form.seatCap !== "" && cap < pass.seatsTaken && cap !== pass.seatCap;
+  const maxPer = Number(form.maxSeatsPerBooking);
+  const maxBad = !Number.isInteger(maxPer) || maxPer < 1 || maxPer > 50; // "" is 0
   const dirty = JSON.stringify(form) !== JSON.stringify(toForm(pass));
   const id = (f: string) => `${pass.tierId}-${f}`;
 
@@ -111,6 +114,7 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
         tagline: form.tagline.trim(),
         priceInr: Number(form.priceInr),
         seatCap: cap,
+        maxSeatsPerBooking: maxPer,
         perks: form.perks.map((p) => ({ icon: p.icon, text: p.text.trim() })).filter((p) => p.text),
         active: form.active,
       });
@@ -191,7 +195,7 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
           </p>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-3">
+        <div className="mt-3 grid grid-cols-3 gap-3">
           <div>
             <label htmlFor={id("price")} className="text-sm font-medium">
               Price
@@ -229,12 +233,34 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
               className="field mt-1.5"
             />
           </div>
+          <div>
+            <label htmlFor={id("max")} className="whitespace-nowrap text-sm font-medium">
+              Max / booking
+            </label>
+            <input
+              id={id("max")}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={50}
+              step={1}
+              required
+              value={form.maxSeatsPerBooking}
+              onChange={(e) => setForm((f) => ({ ...f, maxSeatsPerBooking: e.target.value }))}
+              aria-invalid={maxBad}
+              aria-describedby={id("max-help")}
+              className="field mt-1.5"
+            />
+          </div>
         </div>
         {capTooLow && (
           <p id={id("cap-warn")} role="alert" className="mt-2 text-xs text-vermilion-dark">
             Can&apos;t go below the {pass.seatsTaken} seats already booked.
           </p>
         )}
+        <p id={id("max-help")} role={maxBad ? "alert" : undefined} className={`mt-2 text-xs ${maxBad ? "text-vermilion-dark" : "text-muted"}`}>
+          {maxBad ? "Max seats per booking: a whole number from 1 to 50." : "Max seats per booking: the most one visitor can pick at once."}
+        </p>
 
         <PerksEditor id={id} perks={form.perks} onChange={(perks) => setForm((f) => ({ ...f, perks }))} />
       </div>
@@ -252,7 +278,7 @@ function PassEditor({ pass, onSaved }: { pass: PassTierConfig; onSaved: (p: Omit
             Discard
           </button>
         )}
-        <button type="submit" disabled={!dirty || saving || capTooLow} className={`btn ${dirty ? "btn-primary" : "btn-quiet"}`}>
+        <button type="submit" disabled={!dirty || saving || capTooLow || maxBad} className={`btn ${dirty ? "btn-primary" : "btn-quiet"}`}>
           {saving ? "Saving…" : "Save changes"}
         </button>
       </div>
