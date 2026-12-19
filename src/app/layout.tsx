@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export const viewport: Viewport = { themeColor: "#F4EFE6" };
+export const viewport: Viewport = { themeColor: "#1E1C1A" }; // the charcoal top bar
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

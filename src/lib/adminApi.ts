@@ -6,14 +6,21 @@ import type {
   AdminSummaryStats,
   AdminUser,
   BookingFilters,
+  BookingPass,
   BookingRecord,
+  CheckoutAnswer,
+  DeskCheckout,
+  FoodItem,
+  FoodItemInput,
+  IssuedPass,
   ManualPaymentMethod,
   PassTierConfig,
   PassTierId,
   PassTierUpdate,
+  TicketInput,
 } from "./types";
 
-/** Server-Sent Events from the backend, through the proxy: "bookings:updated", "passes:updated", "checkin:updated". */
+/** Server-Sent Events from the backend, through the proxy: "bookings:updated", "passes:updated", "food:updated", "checkin:updated". */
 export const LIVE_URL = "/api/admin/events/stream";
 
 export class ApiError extends Error {
@@ -23,16 +30,17 @@ export class ApiError extends Error {
   }
 }
 
-type Method = "GET" | "PATCH" | "POST";
+type Method = "GET" | "PATCH" | "POST" | "DELETE";
 type Init = { method?: Method; body?: unknown; signal?: AbortSignal };
 
 async function request<T>(path: string, { method = "GET", body, signal }: Init = {}): Promise<T> {
   let res: Response;
   try {
+    const form = body instanceof FormData; // the browser sets the multipart type and boundary
     res = await fetch(`/api/admin${path}`, {
       method,
-      headers: body === undefined ? undefined : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined || form ? undefined : { "content-type": "application/json" },
+      body: body === undefined || form ? body : JSON.stringify(body),
       signal,
       cache: "no-store",
     });
@@ -63,39 +71,82 @@ async function write<T>(path: string, body: unknown, done: (data: T) => string, 
 
 const bookingPath = (code: string, action: string) => `/bookings/${encodeURIComponent(code)}/${action}`;
 type One = { booking: BookingRecord };
+/** A desk ticket: paid ones carry their passes' QR images and `link`, the guest's pass page. */
+export type Issued = One & { passes: IssuedPass[]; link?: string };
+/** A pass admitted: its booking, and how many of the group are in now. */
+type Admitted = One & { pass: BookingPass; arrived: number; totalSeats: number };
+const passLabel = (b: BookingRecord, code: string) => {
+  const p = b.passes.find((x) => x.passCode === code);
+  return p ? `pass ${p.seatIndex} of ${b.passes.length}` : code;
+};
 
 export const adminApi = {
   summary: (signal?: AbortSignal) => request<AdminSummaryStats>("/summary", { signal }),
 
-  bookings: ({ tier, status, search }: BookingFilters, signal?: AbortSignal) => {
+  bookings: ({ status, search, limit, before, since }: BookingFilters, signal?: AbortSignal) => {
     const q = new URLSearchParams();
-    if (tier) q.set("tier", tier);
     if (status) q.set("status", status);
+    if (limit) q.set("limit", String(limit));
+    if (before) q.set("before", before);
+    if (since) q.set("since", since);
     const s = normalizeSearch(search ?? "").slice(0, 50);
     if (s) q.set("search", s);
-    return request<{ count: number; bookings: BookingRecord[] }>(`/bookings?${q}`, { signal });
+    return request<{ count: number; total: number; bookings: BookingRecord[] }>(`/bookings?${q}`, { signal });
   },
 
-  /** Look up a pass by its QR token (scan) or booking code. Read-only. */
-  verifyPass: (q: { token: string } | { bookingCode: string }, signal?: AbortSignal) =>
-    request<One>(`/checkin/verify?${new URLSearchParams(q)}`, { signal }),
+  /**
+   * Look up a pass by its QR token (a scan) or pass code, or a booking by its code. Read-only. passCode is the
+   * pass asked about; null for a booking code (the door takes the next guest not yet in).
+   */
+  verifyPass: (q: { token: string } | { passCode: string } | { bookingCode: string }, signal?: AbortSignal) =>
+    request<One & { passCode: string | null }>(`/checkin/verify?${new URLSearchParams(q)}`, { signal }),
 
-  /** One-time, atomic: a pass already used comes back as ApiError 409 with a CheckInConflict body. No toast. */
-  confirmCheckIn: (code: string) => request<One>("/checkin/confirm", { method: "POST", body: { bookingCode: code } }),
+  /** One-time, atomic, for one pass: a pass already used comes back as ApiError 409 with a CheckInConflict body. No toast. */
+  confirmCheckIn: (passCode: string) => request<Admitted>("/checkin/confirm", { method: "POST", body: { passCode } }),
 
-  checkIn: (code: string) =>
-    write<One>("/checkin/confirm", { bookingCode: code }, ({ booking: b }) => `${b.fullName} checked in`, "POST"),
+  checkIn: (passCode: string) =>
+    write<Admitted>("/checkin/confirm", { passCode }, ({ booking: b }) => `${b.fullName}: ${passLabel(b, passCode)} checked in`, "POST"),
 
-  undoCheckIn: (code: string) =>
-    write<One>("/checkin/undo", { bookingCode: code }, ({ booking: b }) => `Check-in undone for ${b.fullName}`, "POST"),
+  undoCheckIn: (passCode: string) =>
+    write<One>("/checkin/undo", { passCode }, ({ booking: b }) => `Check-in undone for ${b.fullName}, ${passLabel(b, passCode)}`, "POST"),
 
   markPaid: (code: string, paymentMethod: ManualPaymentMethod) =>
     write<One>(bookingPath(code, "mark-paid"), { paymentMethod }, ({ booking: b }) => `${b.bookingCode} marked paid`),
 
+  /** The guest's email code, as on the public site. A 429 carries `retryAfter` (the last code still works). Errors are the form's to show. */
+  sendOtp: (email: string) => request<{ ok: true; resendAfter: number }>("/otp/send", { method: "POST", body: { email } }),
+  verifyOtp: (email: string, otp: string) => request<{ emailVerificationToken: string }>("/otp/verify", { method: "POST", body: { email, otp } }),
+
+  /**
+   * Issues passes from the dashboard. Cash comes back paid, with the passes' QR images and `link`, the guest's pass
+   * page; UPI comes back pending with `checkout`, its Razorpay order. Errors are the form's to show.
+   */
+  createTicket: (input: TicketInput) => request<Issued & { checkout?: DeskCheckout }>("/bookings", { method: "POST", body: input }),
+  /** Checkout's signed answer for a UPI ticket: verified on the server, paid comes back like a cash ticket. */
+  verifyDeskPayment: (code: string, answer: CheckoutAnswer) => request<Issued>(bookingPath(code, "payment"), { method: "POST", body: answer }),
+  /** A UPI ticket as it stands; the server asks Razorpay if it's still unpaid. Paid comes back like a cash ticket. */
+  deskPayment: (code: string, signal?: AbortSignal) => request<Issued>(bookingPath(code, "payment"), { signal }),
+  /** Frees a UPI ticket's seats. ApiError 409 if the payment came in first. */
+  releaseDeskPayment: (code: string) => request<{ ok: true }>(bookingPath(code, "payment"), { method: "DELETE" }),
+
+  resendEmail: (code: string) => write<{ email: string }>(bookingPath(code, "resend-email"), {}, ({ email }) => `Passes emailed to ${email}`, "POST"),
+
   passes: () => request<{ passes: PassTierConfig[] }>("/passes"),
 
   updatePass: (tierId: PassTierId, update: PassTierUpdate) =>
-    write<{ pass: Omit<PassTierConfig, "seatsTaken"> }>(`/passes/${tierId}`, update, ({ pass }) => `${pass.name} saved`),
+    write<{ pass: Omit<PassTierConfig, "seatsTaken"> }>(`/passes/${tierId}`, update, () => "Ticket settings saved"),
+
+  food: () => request<{ food: FoodItem[] }>("/food"),
+  createFood: (item: FoodItemInput) => write<{ item: FoodItem }>("/food", item, ({ item }) => `${item.name} added to the menu`, "POST"),
+  updateFood: (id: string, update: Partial<FoodItemInput>) =>
+    write<{ item: FoodItem }>(`/food/${encodeURIComponent(id)}`, update, ({ item }) => `${item.name} saved`),
+  deleteFood: (item: FoodItem) => write<{ ok: true }>(`/food/${encodeURIComponent(item._id)}`, {}, () => `${item.name} removed from the menu`, "DELETE"),
+  /** Sends a photo to the server, which stores a 600×600 square on Cloudinary. ApiError 413/415 for big or odd files, 501 if not set up. */
+  uploadFoodImage: (image: File) => {
+    const body = new FormData();
+    body.append("image", image);
+    return request<{ imageUrl: string; publicId: string }>("/food/upload-image", { method: "POST", body });
+  },
 };
 
 type SetList = (update: (all: BookingRecord[] | null) => BookingRecord[] | null) => void;
@@ -104,10 +155,11 @@ type SetList = (update: (all: BookingRecord[] | null) => BookingRecord[] | null)
 export function bookingActions(setList: SetList, afterChange: () => void) {
   const put = (b: BookingRecord) => setList((all) => all?.map((x) => (x.bookingCode === b.bookingCode ? b : x)) ?? all);
   return {
-    async toggleCheckIn(b: BookingRecord) {
-      put({ ...b, checkedIn: !b.checkedIn });
+    /** Checks one pass in, or undoes it. */
+    async togglePass(b: BookingRecord, pass: BookingPass) {
+      put({ ...b, passes: b.passes.map((p) => (p.passCode === pass.passCode ? { ...p, checkedIn: !p.checkedIn } : p)) });
       try {
-        put((await (b.checkedIn ? adminApi.undoCheckIn : adminApi.checkIn)(b.bookingCode)).booking);
+        put((await (pass.checkedIn ? adminApi.undoCheckIn : adminApi.checkIn)(pass.passCode)).booking);
         afterChange();
       } catch (e) {
         // Roll back (the toast already said why), or show who got there first.

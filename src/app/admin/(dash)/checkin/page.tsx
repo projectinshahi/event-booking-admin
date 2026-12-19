@@ -5,10 +5,11 @@ import type { CameraDevice, Html5Qrcode } from "html5-qrcode";
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { ScanResultModal, type Scan } from "@/components/ScanResultModal";
 import { toast } from "@/components/Toaster";
-import { LivePill, Meter, Skeleton, StatusBadge, TierBadge } from "@/components/ui";
+import { useShowLive } from "@/components/Shell";
+import { Flash, FoodBadges, Meter, PaymentPill, Skeleton } from "@/components/ui";
 import { ApiError, LIVE_URL, adminApi } from "@/lib/adminApi";
 import { useLiveUpdates } from "@/hooks/useLiveUpdates";
-import { normalizeSearch } from "@/lib/format";
+import { guestsIn, normalizeSearch } from "@/lib/format";
 import type { AdminSummaryStats, BookingRecord } from "@/lib/types";
 import { useDebounced } from "@/lib/useDebounced";
 
@@ -36,6 +37,7 @@ export default function CheckInPage() {
   const [summary, setSummary] = useState<AdminSummaryStats | null>(null);
   const scanner = useRef<ScannerHandle>(null);
   const lookup = useRef(0); // the latest verify; a closed or replaced one must not reopen the modal
+  const [reload, setReload] = useState(0);
 
   const loadSummary = useCallback(() => {
     adminApi.summary().then(setSummary, () => {});
@@ -45,8 +47,19 @@ export default function CheckInPage() {
     const id = setInterval(loadSummary, 30_000);
     return () => clearInterval(id);
   }, [loadSummary]);
-  // Every door phone and laptop shows the same "X / Y guests in", within a second of any check-in.
-  const live = useLiveUpdates(LIVE_URL, LIVE_EVENTS, loadSummary);
+  // Every door phone and laptop shows the same "X / Y guests in", search results and open verdict within a second
+  // of any check-in: a pass admitted on another phone turns red here before anyone taps Check In.
+  const live = useLiveUpdates(LIVE_URL, LIVE_EVENTS, () => {
+    loadSummary();
+    setReload((n) => n + 1);
+    if (scan?.status !== "found") return;
+    const code = scan.booking.bookingCode;
+    adminApi.verifyPass({ bookingCode: code }).then(
+      ({ booking }) => setScan((s) => (s?.status === "found" && s.booking.bookingCode === code ? { ...s, booking } : s)),
+      () => {},
+    );
+  });
+  useShowLive(live);
 
   useEffect(() => {
     if (normalizeSearch(query).length < MIN_CHARS) {
@@ -57,9 +70,9 @@ export default function CheckInPage() {
     const ctrl = new AbortController();
     setSearching(true);
     adminApi
-      .bookings({ search: query }, ctrl.signal)
+      .bookings({ search: query, limit: MAX_RESULTS }, ctrl.signal)
       .then((r) => {
-        setResults(r.bookings.slice(0, MAX_RESULTS));
+        setResults(r.bookings);
         setError("");
       })
       .catch((e: Error) => {
@@ -69,16 +82,17 @@ export default function CheckInPage() {
         if (!ctrl.signal.aborted) setSearching(false);
       });
     return () => ctrl.abort();
-  }, [query]);
+  }, [query, reload]);
 
   /** Opens the modal at once with a spinner, then the server's verdict. The camera holds still meanwhile. */
-  const verify = useCallback(async (q: { token: string } | { bookingCode: string }) => {
+  const verify = useCallback(async (q: { token: string } | { passCode: string } | { bookingCode: string }) => {
     const id = ++lookup.current;
     scanner.current?.pause();
     setScan({ status: "loading" });
     let next: Scan;
     try {
-      next = { status: "found", booking: (await adminApi.verifyPass(q)).booking };
+      const { booking, passCode } = await adminApi.verifyPass(q);
+      next = { status: "found", booking, passCode };
     } catch (e) {
       const fake = "token" in q && e instanceof ApiError && e.status === 404;
       next = { status: "invalid", message: fake ? "No pass matches this QR code. It may be fake or from another event." : (e as Error).message };
@@ -118,10 +132,11 @@ export default function CheckInPage() {
           <div className="w-full sm:w-64">
             <div className="flex items-center gap-3 sm:justify-end">
               <p className="text-sm" aria-live="polite">
-                <span className="text-2xl font-bold">{summary.checkedInSeats}</span>
+                <span className="text-2xl font-bold">
+                  <Flash value={summary.checkedInSeats} />
+                </span>
                 <span className="text-muted"> / {summary.paidSeats} guests in</span>
               </p>
-              <LivePill status={live} />
             </div>
             <div className="mt-1.5">
               <Meter value={summary.checkedInSeats} max={summary.paidSeats} tone="bg-emerald" label="Guests checked in of seats sold" />
@@ -187,23 +202,33 @@ export default function CheckInPage() {
               <li key={b.bookingCode}>
                 <button
                   type="button"
-                  onClick={() => verify({ bookingCode: b.bookingCode })}
+                  // A full pass code typed (WS-DEC24-XXXXXX-2): that guest. Otherwise the booking's next guest.
+                  onClick={() => {
+                    const typed = b.passes.find((p) => p.passCode === query.toUpperCase());
+                    verify(typed ? { passCode: typed.passCode } : { bookingCode: b.bookingCode });
+                  }}
                   className="flex min-h-[72px] w-full items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-left transition-colors hover:border-ink"
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-lg font-bold">{b.fullName}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
                       <span className="font-mono">{b.bookingCode}</span>
-                      <TierBadge tier={b.passTier} name={b.passName} />
                       <span className="font-medium">
                         {b.seats} {b.seats === 1 ? "seat" : "seats"}
                       </span>
                     </span>
+                    {!!b.foodItems?.length && (
+                      <span className="mt-1.5 block">
+                        <FoodBadges items={b.foodItems} />
+                      </span>
+                    )}
                   </span>
-                  {b.checkedIn ? (
-                    <span className="rounded-full bg-ink px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white">Checked in</span>
+                  {guestsIn(b) ? (
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider tabular-nums ${guestsIn(b) === b.passes.length ? "bg-ink text-white" : "bg-emerald-wash text-emerald-dark"}`}>
+                      {guestsIn(b) === b.passes.length ? "All in" : `${guestsIn(b)}/${b.passes.length} in`}
+                    </span>
                   ) : (
-                    <StatusBadge status={b.paymentStatus} />
+                    <PaymentPill b={b} />
                   )}
                   <ChevronRight className="size-5 shrink-0 text-muted" aria-hidden />
                 </button>
@@ -217,11 +242,11 @@ export default function CheckInPage() {
         scan={scan}
         onClose={closeScan}
         onChange={(b) => {
-          setScan({ status: "found", booking: b });
+          setScan((s) => (s?.status === "found" ? { ...s, booking: b } : s)); // same pass, fresh booking
           putResult(b);
         }}
-        onAdmitted={(b) => {
-          setSummary((s) => s && { ...s, checkedInSeats: s.checkedInSeats + b.seats }); // now; the reload confirms
+        onAdmitted={() => {
+          setSummary((s) => s && { ...s, checkedInSeats: s.checkedInSeats + 1 }); // one guest, now; the reload confirms
           loadSummary();
         }}
         onPaid={(b) => {

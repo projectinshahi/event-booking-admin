@@ -4,12 +4,16 @@ import { Ban, Banknote, CircleCheck, LoaderCircle, ScanLine, TriangleAlert, type
 import { useEffect, useRef, useState } from "react";
 import { confirm } from "@/components/ConfirmModal";
 import { toast } from "@/components/Toaster";
-import { TierBadge } from "@/components/ui";
+import { FoodBadges, Meter } from "@/components/ui";
 import { ApiError, adminApi } from "@/lib/adminApi";
-import { clockTime, inr, methodLabel, phoneDisplay } from "@/lib/format";
+import { clockTime, guestsIn, inr, methodLabel, phoneDisplay } from "@/lib/format";
 import type { BookingRecord, ManualPaymentMethod } from "@/lib/types";
 
-export type Scan = { status: "loading" } | { status: "invalid"; message: string } | { status: "found"; booking: BookingRecord };
+/** passCode: the pass scanned or typed; null for a booking looked up by its code (then: the next guest not yet in). */
+export type Scan =
+  | { status: "loading" }
+  | { status: "invalid"; message: string }
+  | { status: "found"; booking: BookingRecord; passCode: string | null };
 
 type Props = {
   /** null: closed. */
@@ -67,7 +71,7 @@ export function ScanResultModal({ scan, onClose, onChange, onAdmitted, onPaid }:
       ) : scan?.status === "invalid" ? (
         <Invalid message={scan.message} close={close} />
       ) : scan ? (
-        <Verdict key={scan.booking.bookingCode} b={scan.booking} {...{ busy, setBusy, close, onChange, onAdmitted, onPaid }} />
+        <Verdict key={`${scan.booking.bookingCode}:${scan.passCode}`} b={scan.booking} passCode={scan.passCode} {...{ busy, setBusy, close, onChange, onAdmitted, onPaid }} />
       ) : null}
     </dialog>
   );
@@ -109,30 +113,46 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function Verdict({ b, busy, setBusy, close, onChange, onAdmitted, onPaid }: Omit<Props, "scan" | "onClose"> & {
+function Verdict({ b, passCode, busy, setBusy, close, onChange, onAdmitted, onPaid }: Omit<Props, "scan" | "onClose"> & {
   b: BookingRecord;
+  passCode: string | null;
   busy: boolean;
   setBusy: (busy: boolean) => void;
   close: () => void;
 }) {
-  const [admitted, setAdmitted] = useState(false);
+  const [admitted, setAdmitted] = useState<string | null>(null); // the pass this card just checked in
   const [method, setMethod] = useState<ManualPaymentMethod>("cash");
-  const view = admitted ? "admitted" : b.checkedIn ? "used" : b.paymentStatus === "paid" ? "valid" : b.paymentStatus === "refunded" ? "refunded" : "unpaid";
-  const seats = `${b.seats} ${b.seats === 1 ? "Seat" : "Seats"}`;
+  const n = b.passes.length;
+  const k = guestsIn(b);
+  const next = b.passes.find((p) => !p.checkedIn);
+  // The guest at the door: the pass scanned (or just admitted), or for a typed booking code the next one not yet in.
+  const pass = admitted || passCode ? b.passes.find((p) => p.passCode === (admitted ?? passCode)) : next;
+  const view = admitted
+    ? "admitted"
+    : b.paymentStatus === "refunded"
+      ? "refunded"
+      : b.paymentStatus !== "paid"
+        ? "unpaid"
+        : !pass
+          ? "allIn"
+          : pass.checkedIn
+            ? "used"
+            : "valid";
+  const of = pass ? `Pass ${pass.seatIndex} of ${n}` : `${b.seats} ${b.seats === 1 ? "Seat" : "Seats"}`;
   const total = inr(b.totalAmountInr);
 
   useEffect(() => {
     if (view !== "admitted") signal(view === "valid"); // the toast and the green banner say "admitted"
   }, [view]);
 
-  async function admit(code = b.bookingCode) {
+  async function admit(code: string) {
     setBusy(true);
     try {
-      const { booking } = await adminApi.confirmCheckIn(code);
-      setAdmitted(true);
+      const { booking, pass: p, totalSeats } = await adminApi.confirmCheckIn(code);
+      setAdmitted(code);
       onChange(booking);
       onAdmitted(booking);
-      toast(`Checked in: ${booking.fullName} (${booking.seats} ${booking.seats === 1 ? "seat" : "seats"})`);
+      toast(`Checked in: ${booking.fullName}, pass ${p.seatIndex} of ${totalSeats}`);
     } catch (e) {
       const latest = e instanceof ApiError ? (e.data.booking as BookingRecord | undefined) : undefined;
       if (latest) onChange(latest); // someone else got there first: the verdict turns red
@@ -147,33 +167,39 @@ function Verdict({ b, busy, setBusy, close, onChange, onAdmitted, onPaid }: Omit
       tone: "success",
       icon: Banknote,
       title: "Mark paid and check in?",
-      message: `Record ${total} received by ${method === "cash" ? "cash" : "direct UPI"} from ${b.fullName}, then admit ${seats.toLowerCase()}. This can't be undone here.`,
+      message: `Record ${total} received by ${method === "cash" ? "cash" : "direct UPI"} from ${b.fullName}, then check in the first of ${b.seats === 1 ? "1 guest" : `${b.seats} guests`}. This can't be undone here.`,
       confirmLabel: `Mark ${total} paid & check in`,
     });
     if (!ok) return;
     setBusy(true);
+    let paid: BookingRecord;
     try {
-      const { booking } = await adminApi.markPaid(b.bookingCode, method);
-      onChange(booking);
-      onPaid(booking);
+      paid = (await adminApi.markPaid(b.bookingCode, method)).booking;
+      onChange(paid);
+      onPaid(paid);
     } catch {
       return setBusy(false); // the toast already said why
     }
-    await admit();
+    await admit(paid.passes[0].passCode);
   }
 
+  const at = pass?.checkedInAt ? clockTime(pass.checkedInAt, undefined, true) : ""; // to the second: was it just now?
   return (
     <>
       {view === "valid" ? (
         <Banner bg="bg-[#15803D]" icon={CircleCheck} title="VALID PASS — READY FOR ENTRY" />
       ) : view === "admitted" ? (
         <Banner bg="bg-[#15803D]" icon={CircleCheck} title="ENTRY CONFIRMED">
-          {seats} checked in{b.checkedInAt ? ` at ${clockTime(b.checkedInAt)}` : ""}. Welcome them in.
+          {of} checked in{at && ` at ${at}`}. Welcome them in.
         </Banner>
       ) : view === "used" ? (
-        <Banner bg="bg-[#B82925]" icon={TriangleAlert} title="ALREADY USED / CHECKED IN">
-          {b.checkedInAt ? `Checked in at ${clockTime(b.checkedInAt)}` : "Checked in earlier"}
-          {b.checkedInBy ? ` by ${b.checkedInBy}` : ""}. Do not admit again.
+        <Banner bg="bg-vermilion" icon={TriangleAlert} title="ALREADY CHECKED IN">
+          {of} was checked in {at ? `at ${at}` : "earlier"}
+          {pass?.checkedInBy ? ` by ${pass.checkedInBy}` : ""}. Do not admit again.
+        </Banner>
+      ) : view === "allIn" ? (
+        <Banner bg="bg-vermilion" icon={TriangleAlert} title={`ALL ${n} ${n === 1 ? "GUEST" : "GUESTS"} ALREADY IN`}>
+          Every pass on this booking has been used. Do not admit again.
         </Banner>
       ) : view === "unpaid" ? (
         <Banner bg="bg-[#B45309]" icon={TriangleAlert} title={`PAYMENT PENDING — Collect ${total}`} />
@@ -183,11 +209,31 @@ function Verdict({ b, busy, setBusy, close, onChange, onAdmitted, onPaid }: Omit
 
       <div className="p-5">
         <h2 className="break-words text-2xl font-bold leading-tight">{b.fullName}</h2>
-        <p className="mt-1 font-mono text-sm">{b.bookingCode}</p>
+        <p className="mt-1 font-mono text-sm">{pass?.passCode ?? b.bookingCode}</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <TierBadge tier={b.passTier} name={b.passName} />
-          <span className="rounded-lg bg-[#1C1B1A] px-3 py-1 font-bold text-white">{seats}</span>
+          <span className="rounded-lg bg-[#1C1B1A] px-3 py-1 font-bold text-white">{of}</span>
         </div>
+        {n > 0 && (
+          <div className="mt-3">
+            <p className="text-sm">
+              <span className="text-base font-bold tabular-nums">
+                {k} / {n}
+              </span>{" "}
+              members arrived
+            </p>
+            <div className="mt-1.5">
+              <Meter value={k} max={n} tone="bg-emerald" label="Members of this booking checked in" />
+            </div>
+          </div>
+        )}
+        {!!b.foodItems?.length && (
+          <div className="mt-3 rounded-lg border border-gold/45 bg-gold-wash/60 p-3">
+            <p className="text-xs font-bold uppercase tracking-wider text-gold-ink">Food pre-order: hand over</p>
+            <div className="mt-1.5">
+              <FoodBadges items={b.foodItems} large />
+            </div>
+          </div>
+        )}
 
         <dl className="mt-4 divide-y divide-[#E2D9C8] border-y border-[#E2D9C8] text-sm">
           <Row label="Phone">{phoneDisplay(b.phone)}</Row>
@@ -232,7 +278,7 @@ function Verdict({ b, busy, setBusy, close, onChange, onAdmitted, onPaid }: Omit
         <div className="mt-5 space-y-2.5">
           {view === "valid" ? (
             <>
-              <button type="button" autoFocus disabled={busy} onClick={() => admit()} className={`${BTN} min-h-14 bg-[#15803D] text-lg font-bold tracking-wide text-white hover:bg-[#166534]`}>
+              <button type="button" autoFocus disabled={busy} onClick={() => admit(pass!.passCode)} className={`${BTN} min-h-14 bg-[#15803D] text-lg font-bold tracking-wide text-white hover:bg-[#166534]`}>
                 {busy ? "CHECKING IN…" : "CONFIRM ENTRY (CHECK IN)"}
               </button>
               <button type="button" disabled={busy} onClick={close} className={QUIET}>
@@ -248,8 +294,18 @@ function Verdict({ b, busy, setBusy, close, onChange, onAdmitted, onPaid }: Omit
                 Close & Scan Next
               </button>
             </>
+          ) : view === "admitted" && !passCode && next ? (
+            // Looked up by booking code (no QR): the rest of the group, one tap each.
+            <>
+              <button type="button" autoFocus disabled={busy} onClick={() => admit(next.passCode)} className={`${BTN} min-h-14 bg-[#15803D] text-lg font-bold tracking-wide text-white hover:bg-[#166534]`}>
+                {busy ? "CHECKING IN…" : `CHECK IN NEXT GUEST (${next.seatIndex} OF ${n})`}
+              </button>
+              <button type="button" disabled={busy} onClick={close} className={QUIET}>
+                Done & Scan Next
+              </button>
+            </>
           ) : (
-            // admitted, used, refunded: nothing left to do here but move on
+            // admitted, used, all in, refunded: nothing left to do here but move on
             <button type="button" autoFocus onClick={close} className={DARK}>
               <ScanLine className="size-5" aria-hidden /> {view === "admitted" ? "Scan Next Guest" : "Close & Scan Next"}
             </button>

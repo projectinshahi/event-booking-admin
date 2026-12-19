@@ -1,16 +1,16 @@
 @import "tailwindcss";
 
-/* The public Wabi-Sabi palette, tuned for the dashboard brief. */
+/* The public Wabi-Sabi palette, warm editorial: cream page, white cards, charcoal sidebar, burgundy primary. */
 @theme {
-  --color-washi: #f4efe6;
-  --color-rail: #ede6d9;
-  --color-surface: #faf7f2;
+  --color-washi: #f7f3ec;
+  --color-rail: #1e1c1a;
+  --color-surface: #ffffff;
   --color-line: #e2d9c8;
   --color-line-strong: #cfc3ad;
   --color-ink: #1c1b1a;
   --color-muted: #57534e;
-  --color-vermilion: #b82925;
-  --color-vermilion-dark: #991f1c;
+  --color-vermilion: #a32620;
+  --color-vermilion-dark: #8b1e19;
   --color-gold: #c8a24a;
   --color-gold-ink: #75591a;
   --color-gold-wash: #f6ecd4;
@@ -31,6 +31,8 @@
   html {
     -webkit-tap-highlight-color: transparent;
     scrollbar-color: var(--color-line-strong) transparent;
+    /* The page keeps its scrollbar's room while a modal locks the scroll, so nothing behind it jumps sideways. */
+    scrollbar-gutter: stable;
   }
 
   body {
@@ -68,6 +70,10 @@
   :focus-visible {
     outline: 2px solid var(--color-ink);
     outline-offset: 2px;
+  }
+  /* The charcoal sidebar: an ink ring would vanish on it. */
+  .rail :focus-visible {
+    outline-color: #fff;
   }
 
   h1,
@@ -172,6 +178,14 @@
     background: var(--color-surface);
     box-shadow: 0 24px 60px -24px rgb(28 27 26 / 0.5);
   }
+  .card {
+    border: 1px solid rgb(226 217 200 / 0.7);
+    border-radius: 1rem;
+    background: var(--color-surface);
+    box-shadow:
+      0 1px 2px rgb(30 28 26 / 0.04),
+      0 10px 28px -14px rgb(30 28 26 / 0.14);
+  }
 }
 
 /* Slide-overs: the receipt drawer from the right, the phone menu from the left. */
@@ -230,11 +244,13 @@ dialog.drawer-left[open] {
   }
 }
 
-/* Confirm modal: scales and fades in over a blurred backdrop. */
-dialog.confirm-modal[open] {
+/* Confirm and Create Pass modals: scale and fade in over a blurred backdrop. */
+dialog.confirm-modal[open],
+dialog.ticket-modal[open] {
   animation: confirm-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
-dialog.confirm-modal[open]::backdrop {
+dialog.confirm-modal[open]::backdrop,
+dialog.ticket-modal[open]::backdrop {
   animation: confirm-fade 0.2s ease-out;
 }
 @keyframes confirm-in {

@@ -1,13 +1,17 @@
 "use client";
 
-import { Banknote, X } from "lucide-react";
+import { Banknote, Mail, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { inr, longDate, methodLabel, phoneDisplay } from "@/lib/format";
-import type { BookingRecord, ManualPaymentMethod } from "@/lib/types";
+import { adminApi } from "@/lib/adminApi";
+import { guestsIn, inr, longDate, methodLabel, phoneDisplay } from "@/lib/format";
+import type { BookingPass, BookingRecord, ManualPaymentMethod } from "@/lib/types";
 import { confirm } from "./ConfirmModal";
-import { CheckInToggle, ContactLinks, CopyButton, StatusBadge, TierBadge } from "./ui";
+import { CheckInToggle, ContactLinks, CopyButton, FoodBadges, PaymentPill } from "./ui";
 
 const HELPLINE = "98986 75423";
+const RECEIVED_BY: Record<ManualPaymentMethod, string> = { cash: "Cash", upi_direct: "UPI (direct)", bank_transfer: "Bank transfer" };
+/** A ticket issued as "pending" says how the money is expected: start "Mark paid" there. */
+const expectedBy = (m?: string): ManualPaymentMethod => (m === "bank_transfer" ? m : m === "upi" ? "upi_direct" : "cash");
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -28,17 +32,55 @@ function Id({ value, label }: { value?: string; label: string }) {
   );
 }
 
+/** Sends a paid booking's QR passes again, after a confirm. Nothing until it's paid. Icon-only without children. */
+export function ResendEmail({ b, className, children }: { b: BookingRecord; className: string; children?: React.ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  if (b.paymentStatus !== "paid" || !b.passes?.length) return null;
+  const n = b.passes.length;
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      aria-label={children ? undefined : `Resend passes email to ${b.fullName}`}
+      title={children ? undefined : "Resend email"}
+      onClick={async (e) => {
+        e.stopPropagation();
+        const ok = await confirm({
+          tone: "neutral",
+          icon: Mail,
+          title: "Email the passes again?",
+          message: `${n === 1 ? "1 QR pass" : `${n} QR passes`} for ${b.fullName} go to ${b.email}.`,
+          confirmLabel: "Send email",
+        });
+        if (!ok) return;
+        setBusy(true);
+        adminApi
+          .resendEmail(b.bookingCode)
+          .catch(() => {}) // the toast said why
+          .finally(() => setBusy(false));
+      }}
+      className={className}
+    >
+      <Mail className="size-4" aria-hidden />
+      {children && (busy ? "Sending…" : children)}
+    </button>
+  );
+}
+
 /** Right-hand receipt inspector. Native <dialog>: focus trap, Esc and backdrop come free. */
-export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }: {
+export function BookingDrawer({ booking, onClose, onTogglePass, onMarkPaid }: {
   booking: BookingRecord | null;
   onClose: () => void;
-  onToggleCheckIn: (b: BookingRecord) => void;
+  onTogglePass: (b: BookingRecord, pass: BookingPass) => void;
   onMarkPaid: (b: BookingRecord, method: ManualPaymentMethod) => Promise<void>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [method, setMethod] = useState<ManualPaymentMethod>("cash");
   const [paying, setPaying] = useState(false);
   const open = booking !== null;
+  const code = booking?.bookingCode;
+  const expected = expectedBy(booking?.paymentMethod);
+  useEffect(() => setMethod(expected), [code, expected]);
 
   useEffect(() => {
     const d = ref.current;
@@ -47,7 +89,7 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
   }, [open]);
 
   async function markPaid(b: BookingRecord) {
-    const how = method === "cash" ? "cash" : "direct UPI";
+    const how = RECEIVED_BY[method].toLowerCase();
     const ok = await confirm({
       tone: "success",
       icon: Banknote,
@@ -107,17 +149,60 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
           </header>
 
           <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
+            {!!b.passes?.length && (
+              <section aria-labelledby="passes-h">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h3 id="passes-h" className="text-sm font-medium">
+                    Passes
+                  </h3>
+                  <span className="text-sm tabular-nums text-muted">
+                    {guestsIn(b)} / {b.passes.length} checked in
+                  </span>
+                </div>
+                <ul className="mt-1 divide-y divide-line">
+                  {b.passes.map((p) => (
+                    <li key={p.passCode} className="flex items-center justify-between gap-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium">
+                          Pass {p.seatIndex} of {b.passes.length} <span className="ml-1 font-mono text-xs font-normal text-muted">{p.passCode}</span>
+                        </p>
+                        <p className={`text-xs ${p.checkedIn ? "text-emerald-dark" : "text-muted"}`}>
+                          {p.checkedIn ? `Checked in ${p.checkedInAt ? longDate(p.checkedInAt) : ""}${p.checkedInBy ? ` by ${p.checkedInBy}` : ""}` : "Pending"}
+                        </p>
+                      </div>
+                      <CheckInToggle
+                        checkedIn={p.checkedIn}
+                        what={`pass ${p.seatIndex} of ${b.passes.length} for ${b.fullName}`}
+                        onToggle={() => onTogglePass(b, p)}
+                        className="shrink-0"
+                      />
+                    </li>
+                  ))}
+                </ul>
+                <ResendEmail b={b} className="btn btn-quiet mt-2 w-full">
+                  Resend passes email
+                </ResendEmail>
+              </section>
+            )}
+
             <section aria-labelledby="order-h">
               <h3 id="order-h" className="text-sm font-medium">Order</h3>
               <dl className="mt-1 divide-y divide-line">
-                <Row label="Pass">
-                  <TierBadge tier={b.passTier} name={b.passName} />
+                <Row label="Seats">
+                  {b.seats} {b.seats === 1 ? "seat" : "seats"}
                 </Row>
+                {!!b.foodItems?.length && (
+                  <Row label="Food">
+                    <FoodBadges items={b.foodItems} />
+                  </Row>
+                )}
                 <Row label="Booked">{longDate(b.createdAt)}</Row>
               </dl>
               <div className="mt-3 flex items-baseline justify-between gap-3 rounded-lg border border-line bg-washi/60 px-4 py-3">
                 <span className="text-sm text-muted">
+                  {b.isComplimentary && "Complimentary: "}
                   {inr(b.unitPriceInr)} × {b.seats} {b.seats === 1 ? "seat" : "seats"}
+                  {!!b.foodTotalInr && ` + ${inr(b.foodTotalInr)} food`}
                 </span>
                 <span className="text-xl font-semibold">{inr(b.totalAmountInr)}</span>
               </div>
@@ -129,11 +214,11 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
                   <Banknote className="size-4" aria-hidden /> Mark paid manually
                 </h3>
                 <p className="mt-1 text-sm text-ink/80">
-                  For cash or direct UPI collected at the door or over the helpline ({HELPLINE}).
+                  For cash, direct UPI or a bank transfer collected at the door or over the helpline ({HELPLINE}).
                 </p>
                 <fieldset className="mt-3 flex gap-2">
                   <legend className="sr-only">Received by</legend>
-                  {(["cash", "upi_direct"] as const).map((m) => (
+                  {(Object.keys(RECEIVED_BY) as ManualPaymentMethod[]).map((m) => (
                     <label
                       key={m}
                       className="flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg border border-line-strong bg-surface px-3 text-sm has-[:checked]:border-ink has-[:checked]:font-medium has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink"
@@ -146,7 +231,7 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
                         onChange={() => setMethod(m)}
                         className="sr-only"
                       />
-                      {m === "cash" ? "Cash" : "UPI (direct)"}
+                      {RECEIVED_BY[m]}
                     </label>
                   ))}
                 </fieldset>
@@ -160,10 +245,14 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
               <h3 id="pay-h" className="text-sm font-medium">Payment</h3>
               <dl className="mt-1 divide-y divide-line">
                 <Row label="Status">
-                  <StatusBadge status={b.paymentStatus} />
+                  <PaymentPill b={b} />
                 </Row>
-                <Row label="Booked via">{b.paymentMode === "pay_at_venue" ? "Pay at venue" : "Razorpay checkout"}</Row>
+                <Row label="Booked via">
+                  {b.source === "admin_manual" ? `Dashboard${b.createdBy ? `, by ${b.createdBy}` : ""}` : b.paymentMode === "pay_at_venue" ? "Pay at venue" : "Razorpay checkout"}
+                </Row>
+                {b.notes && <Row label="Notes">{b.notes}</Row>}
                 <Row label="Method">{b.paymentMethod ? methodLabel(b) : "—"}</Row>
+                {b.paymentRef && <Row label={b.paymentMethod === "cash" ? "Cash note" : "UTR / ref"}>{b.paymentRef}</Row>}
                 <Row label="Razorpay order">
                   <Id value={b.razorpayOrderId} label="Razorpay order ID" />
                 </Row>
@@ -176,20 +265,6 @@ export function BookingDrawer({ booking, onClose, onToggleCheckIn, onMarkPaid }:
             </section>
 
           </div>
-
-          <footer className="flex items-center justify-between gap-3 border-t border-line px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <span className="min-w-0 text-sm text-muted">
-              {b.checkedIn ? (
-                <>
-                  Admitted {b.checkedInAt ? longDate(b.checkedInAt) : "at the door"}
-                  {b.checkedInBy && <span className="block break-all">by {b.checkedInBy}</span>}
-                </>
-              ) : (
-                "Not checked in yet"
-              )}
-            </span>
-            <CheckInToggle checkedIn={b.checkedIn} name={b.fullName} onToggle={() => onToggleCheckIn(b)} />
-          </footer>
         </div>
       )}
     </dialog>

@@ -37,12 +37,13 @@ export function Toaster() {
     if (toasts.length) el.showPopover();
   }, [toasts]);
 
-  // Top-right on desktop; on phones, full width less 12px a side at the top, clear of bottom bars.
+  // Top-right on desktop; on phones, full width less 12px a side at the top, clear of bottom bars. Only the toasts
+  // take clicks: the box around them is see-through, over the header's buttons.
   return (
     <div
       ref={ref}
       popover="manual"
-      className="m-0 mx-auto mb-auto w-full max-w-sm overflow-visible border-0 bg-transparent p-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:mr-0 sm:p-4"
+      className="pointer-events-none m-0 mx-auto mb-auto w-full max-w-sm overflow-visible border-0 bg-transparent p-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:mr-0 sm:p-4"
     >
       <div className="flex flex-col-reverse gap-2">
         {toasts.map((t) => (
@@ -50,7 +51,7 @@ export function Toaster() {
             key={t.id}
             role={t.kind === "error" ? "alert" : "status"}
             onClick={() => dismiss(t.id)}
-            className="toast toast-in relative flex cursor-pointer items-start gap-2.5 overflow-hidden rounded-xl border border-line bg-surface py-3 pl-4 pr-2 text-sm text-ink shadow-[0_14px_34px_-14px_rgb(28_27_26/0.45)]"
+            className="toast toast-in pointer-events-auto relative flex cursor-pointer items-start gap-2.5 overflow-hidden rounded-xl border border-line bg-surface py-3 pl-4 pr-2 text-sm text-ink shadow-[0_14px_34px_-14px_rgb(28_27_26/0.45)]"
           >
             {t.kind === "error" ? (
               <CircleAlert className="mt-px size-[18px] shrink-0 text-vermilion" aria-hidden />

@@ -13,13 +13,15 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
   const isLogin = path.join("/") === "auth/login";
   if (!token && !isLogin) return Response.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = req.method === "GET" ? undefined : await req.text();
+  // Bytes as sent, with their type: JSON, or a photo upload (multipart).
+  const raw = req.method === "GET" ? null : await req.arrayBuffer();
+  const body = raw?.byteLength ? raw : undefined;
   try {
     const res = await fetch(`${BACKEND_URL}/api/admin/${path.map(encodeURIComponent).join("/")}${req.nextUrl.search}`, {
       method: req.method,
       headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
-        ...(body ? { "content-type": "application/json" } : {}),
+        ...(body ? { "content-type": req.headers.get("content-type") ?? "application/json" } : {}),
       },
       body,
       cache: "no-store",
@@ -35,4 +37,4 @@ async function forward(req: NextRequest, { params }: { params: Promise<{ path: s
   }
 }
 
-export { forward as GET, forward as PATCH, forward as POST };
+export { forward as DELETE, forward as GET, forward as PATCH, forward as POST };

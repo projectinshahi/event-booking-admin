@@ -26,9 +26,9 @@ export const confirm = (opts: ConfirmOptions) =>
   new Promise<boolean>((resolve) => window.dispatchEvent(new CustomEvent<Ask>(EVENT, { detail: { ...opts, resolve } })));
 
 const TONES: Record<Tone, { icon: LucideIcon; badge: string; button: string }> = {
-  danger: { icon: TriangleAlert, badge: "bg-[#FBE9E7] text-[#B82925]", button: "bg-[#B82925] hover:bg-[#991F1C]" },
-  success: { icon: CircleCheck, badge: "bg-[#E6F2E9] text-[#15803D]", button: "bg-[#15803D] hover:bg-[#116932]" },
-  neutral: { icon: CircleHelp, badge: "bg-[#1C1B1A]/[0.07] text-[#1C1B1A]", button: "bg-[#1C1B1A] hover:bg-black" },
+  danger: { icon: TriangleAlert, badge: "bg-vermilion/10 text-vermilion", button: "bg-vermilion hover:bg-vermilion-dark" },
+  success: { icon: CircleCheck, badge: "bg-emerald-wash text-emerald", button: "bg-emerald hover:bg-emerald-dark" },
+  neutral: { icon: CircleHelp, badge: "bg-ink/[0.07] text-ink", button: "bg-ink hover:bg-black" },
 };
 
 /**
